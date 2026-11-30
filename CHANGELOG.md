@@ -1,8 +1,15 @@
 # Changelog
 
-## Unreleased
+## 0.9.1 (2026-11-30)
+
+`lk spawn` no longer counts finished Paseo sessions (`idle` or `closed`) toward the task cap or duplicate check, matching how `claude agents --json` leaves out `done`.
+
+`templates/hub/CLAUDE.md` updates its task cap note to match; call `/lanekeeper:update` in the hub session to pull that wording in, or just update the plugin ([Updating](https://github.com/holiday0726/lanekeeper/blob/main/README.md#updating), [한국어](https://github.com/holiday0726/lanekeeper/blob/main/README.ko.md#업데이트)).
+
+### Changed
 
 - `lk spawn` leaves finished Paseo sessions out of the cap (`LANEKEEPER_MAX_TASKS`) and the duplicate check, as `claude agents --json` leaves out `done`. A Paseo session that is not archived is finished when its `status` is `idle` (its turn ended) or `closed` (not loaded in the daemon), the two Paseo 0.15.1 itself treats as finished. `running`, `initializing`, `error` and a missing or unknown status still count. A Paseo session that has finished the one-line wait prompt from `lk spawn` is therefore not counted until the hub sends its first assignment. `lk close` still finds finished sessions, and still asks for an id when a name is listed twice.
+- `templates/hub/CLAUDE.md`: updates the task session cap description to state that `lk spawn` counts `claude agents --json` and `paseo ls --global --json` together excluding finished sessions.
 
 ## 0.9.0 (2026-11-26)
 
