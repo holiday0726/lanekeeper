@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.10.1 (2026-12-15)
+
+The hub template calls the `chan-humanizer:chan-humanizer` skill from the [chan-humanizer](https://github.com/holiday0726/chan-humanizer) plugin in place of `addy-skills:humanizer`. Install it with `claude plugin install chan-humanizer --marketplace holiday0726/chan-humanizer`, then call `/lanekeeper:update` in the hub session to pull in the new template lines ([Updating](https://github.com/holiday0726/lanekeeper/blob/main/README.md#updating), [한국어](https://github.com/holiday0726/lanekeeper/blob/main/README.ko.md#업데이트)). If you already changed those two lines in the hub folder by hand, the update shows `CLAUDE.md` for you to merge by hand.
+
+### Changed
+
+- `templates/hub/CLAUDE.md`: the `decisions.json` and `STATUS.md` rules use `chan-humanizer:chan-humanizer` when that plugin is installed. Before, they used `addy-skills:humanizer` when Addy-skills was installed.
+- README: a new "chan-humanizer (optional)" section with the install command, and "Addy-skills (optional)" no longer lists `humanizer`.
+
 ## 0.10.0 (2026-12-15)
 
 Assignments get a fixed five-field form, a task session can be held to the paths it was started with, and `lk verify` runs a task's check commands where the session worked.

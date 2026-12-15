@@ -109,7 +109,7 @@ addy-skills 플러그인이 설치돼 있을 때만 이 절을 따른다. 설치
 - 보고의 `[질문]` 줄은 허브가 스스로 답하지 않고 그대로 `decisions.json` 에 `open` 으로 올려 사용자에게 묻는다. 허브 권고는 `detail` 에만 적는다. 사용자가 답하면 그 레인에 전한다.
 - 사용자에게 묻고 답을 기다리는 질문은 물을 때 바로 `open` 으로 남긴다. 선택지는 `options`, 허브 권고는 `detail` 에 적는다. 허브 세션이 바뀌어도 사용자의 "권고대로" 가 무엇을 가리키는지 이어지게 하려는 것이다.
 - 일회성 세션의 결정은 세션을 닫기 전에 여기로 옮긴다. `STATUS.md` 에는 결정 목록을 다시 쓰지 않는다.
-- title, detail, options, decision 은 짧고 명료하게 쓴다. addy-skills 가 있으면 `addy-skills:humanizer` 기준을 따른다.
+- title, detail, options, decision 은 짧고 명료하게 쓴다. chan-humanizer 가 있으면 `chan-humanizer:chan-humanizer` 기준을 따른다.
 
 ## STATUS.md 갱신
 
@@ -123,4 +123,4 @@ addy-skills 플러그인이 설치돼 있을 때만 이 절을 따른다. 설치
   4. 요약 대신 근거 원본의 경로를 적는다.
 - "핵심" 절에 지금 꼭 알아야 할 것을 먼저 둔다.
 - 지난 기록이 길어지면 `reports/status-archive/` 로 옮기고 맨 위에 링크만 남긴다.
-- 고칠 때마다 `addy-skills:humanizer` 스킬(있으면)을 쓰고, MD 문법(절 제목, 표, 짧은 목록, 링크)으로 읽기 좋게 쓴다.
+- 고칠 때마다 `chan-humanizer:chan-humanizer` 스킬(있으면)을 쓰고, MD 문법(절 제목, 표, 짧은 목록, 링크)으로 읽기 좋게 쓴다.

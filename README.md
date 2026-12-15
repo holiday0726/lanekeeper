@@ -152,10 +152,18 @@ The marketplace points to that folder, so do not move it. The plugin runs from a
 
 ## Addy-skills (optional)
 
-The "스킬 쓰는 때" (when to use skills) section of the hub template `CLAUDE.md` calls skills from the [Addy-skills](https://github.com/holiday0726/Addy-skills) plugin: seven skills that oversee assignments and reports (`addy-skills:agent-oversight` and the skills under it), `humanizer` for prose, and `git-message` with an optional git message check hook. The last two lived in lanekeeper until 0.5.1. Without the plugin the hub skips that section.
+The "스킬 쓰는 때" (when to use skills) section of the hub template `CLAUDE.md` calls skills from the [Addy-skills](https://github.com/holiday0726/Addy-skills) plugin: seven skills that oversee assignments and reports (`addy-skills:agent-oversight` and the skills under it), and `git-message` with an optional git message check hook. `git-message` lived in lanekeeper until 0.5.1. Without the plugin the hub skips that section.
 
 ```sh
 claude plugin install addy-skills --marketplace holiday0726/Addy-skills
+```
+
+## chan-humanizer (optional)
+
+The hub template `CLAUDE.md` uses the `chan-humanizer:chan-humanizer` skill from the [chan-humanizer](https://github.com/holiday0726/chan-humanizer) plugin when it writes decisions and `STATUS.md`. That skill was `humanizer` in lanekeeper until 0.5.1 and `addy-skills:humanizer` until 0.9.1. chan-humanizer builds on blader/humanizer and adds rules for Korean translationese. Without the plugin the hub writes without it.
+
+```sh
+claude plugin install chan-humanizer --marketplace holiday0726/chan-humanizer
 ```
 
 ## Settings
