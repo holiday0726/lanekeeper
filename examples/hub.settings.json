@@ -9,6 +9,7 @@
     "allow": [
       "Bash(lk spawn *)",
       "Bash(lk close *)",
+      "Bash(lk verify *)",
       "Bash(claude agents *)",
       "Bash(claude logs *)",
       "Bash(claude stop *)",
