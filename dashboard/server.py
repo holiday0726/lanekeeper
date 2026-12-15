@@ -535,13 +535,42 @@ def refresh_token_totals(path):
     return state['totals']
 
 
+def managed_codex(rows, hub, ro, roots):
+    # Codex rollout files do not know the lk task name or idle state.
+    key = hashlib.sha256(os.fsencode(os.path.realpath(hub))).hexdigest()
+    by_thread = {r['sessionId']: r for r in rows}
+    for path in glob.glob(os.path.expanduser('~/.lanekeeper/codex/' + key + '/cx-*/state.json')):
+        try:
+            with open(path, encoding='utf-8') as stream:
+                state = json.load(stream)
+            sid = state.get('thread_id') or state['id']
+            if state['status'] == 'closed':
+                continue
+            row = by_thread.get(sid)
+            if row is None:
+                row = dict(engine='codex', sessionId=sid, kind='codex', cwd=state['cwd'],
+                           startedAt=int(state['created'] * 1000), hasTranscript=False, tokens=None)
+                rows.append(row)
+            busy = state['status'] in ('ready', 'running')
+            row.update(name=state['name'], state='working' if busy else state['status'],
+                       status='busy' if busy else 'idle', lkStatus=state['status'],
+                       lastActivity=int(state.get('updated', state['created']) * 1000))
+            row.update(classify(row, ro, roots, hub))
+        except (OSError, KeyError, ValueError, TypeError, AttributeError):
+            continue
+    return rows
+
+
 def agents():
     with _lock:
         if time.time() - _cache['at'] < 2:
             return _cache['agents']
-        out = subprocess.run([CLAUDE, 'agents', '--json', '--all'],
-                             capture_output=True, encoding='utf-8', errors='replace', timeout=15).stdout
-        rows = json.loads(out or '[]')
+        try:
+            out = subprocess.run([CLAUDE, 'agents', '--json', '--all'],
+                                 capture_output=True, encoding='utf-8', errors='replace', timeout=15).stdout
+            rows = json.loads(out or '[]')
+        except (FileNotFoundError, subprocess.TimeoutExpired, ValueError):
+            rows = []
         ro, roots = roster(), lane_roots(HUB, read_lanes(HUB)[0])
         token_totals = None
         for a in rows:
@@ -561,7 +590,7 @@ def agents():
         except Exception as e:
             print('parents:', e, flush=True)
         try:
-            rows += codex_rows()
+            rows += managed_codex(codex_rows(), HUB, ro, roots)
         except Exception as e:   # codex trouble must never take the Claude list down with it
             print('codex:', e, flush=True)
         rows = arrange(rows)

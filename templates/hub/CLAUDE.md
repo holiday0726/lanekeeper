@@ -33,7 +33,7 @@
 
 ## 스킬 쓰는 때
 
-addy-skills 플러그인이 설치돼 있을 때만 이 절을 따른다. 설치돼 있지 않으면 건너뛴다.
+`lk hub`로 연 관리 세션은 hub-sessions만 읽는다. 아래 선택 스킬은 스킬 격리를 사용하지 않는 기존 Claude 허브에서만 적용한다.
 `addy-skills:agent-oversight` 와 그 아래 스킬을 이렇게 쓴다.
 스킬 원본은 https://github.com/holiday0726/Addy-skills 이고, 플러그인 `addy-skills@addy-skills` 로 설치한다(README.ko.md "함께 쓰는 플러그인 (선택)").
 이름 앞에 `addy-skills:` 가 붙는다.
@@ -50,29 +50,29 @@ addy-skills 플러그인이 설치돼 있을 때만 이 절을 따른다. 설치
 
 ## 세션 다루기
 
-- `STATUS.md` 에 등록된 팀 세션에는 사용자 지시를 바로 `SendMessage` 로 전달한다. 형식은 `COORDINATION.md` "배정과 보고". 등록 안 된 세션에는 보내지 않는다.
+- 엔진과 연락 방법은 COORDINATION.md의 엔진과 스킬 선택 절을 따른다. 등록된 Claude 팀 세션에는 SendMessage로 전달한다.
 - 사용자 말은 배정서 TASK 칸의 "사용자 원문" 줄에 그대로 옮긴다. 허브가 지은 말(선택지 이름, 요약, 권고)은 "허브 해석" 줄에만 둔다. 허브의 말이 사용자 말처럼 넘어가지 않게 한다. 사용자 뜻을 반쯤만 알겠으면 넘기기 전에 사용자에게 먼저 확인한다.
-- 사용자와 여러 번 주고받을 일(시안 다듬기 등)은 사용자가 레인 세션에 직접 들어가 이야기하게 권한다(`claude attach <이름>`). 허브는 시작 배정, 끝 확인, 공유 자원만 맡는다. 레인끼리 묻고 답하는 것은 허브를 거치지 않는다(`COORDINATION.md` "배정과 보고").
-- 결과는 주기적으로 묻지 않고 보고 메시지나 idle 알림으로 받는다.
+- 여러 차례 대화할 때 Claude는 `claude attach <이름>`, Codex는 `lk send <이름>`을 사용한다.
+- Claude는 보고 또는 idle 알림을 받고 Codex는 `lk wait <이름>`으로 확인한다.
 - 허브 세션이 다시 시작되면 주소가 바뀌어 레인의 보고가 오지 못할 수 있다. 허브는 다시 뜬 뒤 `ListAgents` 에 떠 있는 레인 세션마다 "허브가 다시 떴다, 보고는 같은 이름으로" 를 한 번 보낸다.
 - 권한 승인 대기로 막힌 세션은 허브가 풀 수 없다. "어느 세션이, 무엇 때문에, 어떻게 열면 되는지(`claude attach <이름>`)" 만 사용자에게 알린다.
 - 사용자가 맡긴 일은 허브가 바로 작업 세션을 열고, 맡기지 않은 일로 열 때만 먼저 묻는다.
   - 띄우기와 닫기는 `lk spawn`, `lk close` 로만 한다. `claude --bg` 와 `claude rm` 은 허브 폴더 `.claude/settings.json` 의 deny 가 막는다.
-  - 간단한 작업(한 저장소 안, 단계가 적고 검증이 단순): `lk spawn --name task-T<YYYYMMDD>-<NN>-<주제> --cwd <저장소> --verify "<완료 확인 명령>"`
-  - 복잡한 작업(여러 단계나 여러 저장소, 꼼꼼한 검증 필요): 같은 명령에 `--effort xhigh`. 그 밖의 `claude` 인자는 `--` 뒤에 붙인다.
+  - 작업은 `lk spawn --name task-T<YYYYMMDD>-<NN>-<주제> --cwd <작업폴더> --category <묶음> --task "요약" --verify "<검증 명령>"`으로 연다. Codex와 Antigravity 문서는 `--message`로 첫 배정을 함께 보낸다.
+  - 필요하면 `--effort xhigh`를 사용한다. Antigravity에서는 모델로 강도를 고른다. 격리 세션에는 `--` 뒤 인자를 주지 않는다.
   - 이름은 배정 번호를 그대로 넣는다(T-20261114-09 이면 `task-T20261114-09-<주제>`). `lk spawn` 이 다른 꼴을 거부한다. 일회성 세션은 어디에도 등록하지 않는다. 대시보드가 `claude agents --json` 과 이름으로 나눈다. 상주 세션만 `agents.json` 의 `resident` 에 둔다.
   - `--verify` 는 배정서 VERIFY 칸의 확인 명령이다. 여러 개면 `--verify` 를 여러 번 쓴다. `lk` 가 `.lanekeeper/tasks/<T>.json` 에 적는다.
-  - 배정서 SCOPE 칸의 쓰기 경로는 `--scope <경로>` 로 준다(여러 번, 상대 경로는 `--cwd` 기준). 읽기만 하는 일(검토, 조사)은 `--read-only` 로 띄운다. lanekeeper 훅이 그 세션의 범위 밖 쓰기나 모든 쓰기를 막는다. 세션이 `<저장소>/.claude/worktrees/` 로 옮겨 가도 같은 상대 경로로 보고, 커밋과 push 는 범위를 품은 저장소면 된다. 둘을 함께 주지 않는다. 임시 폴더나 `~/.claude` 아래도 범위 밖이면 막히니 세션에 필요하면 같이 준다. 저장소 기준 범위는 본 checkout 과 다른 worktree 의 같은 경로도 받으니, worktree 하나로 묶으려면 그 worktree 경로를 준다. 경로를 받는 git 쓰기(`git checkout -- <경로>`, `git rm`)는 막지 못한다. Codex, Antigravity 세션에는 훅이 돌지 않아 `lk` 가 경고만 하니 SCOPE 칸 글로 지키게 한다.
-  - 명령 뒤에 지시를 붙이지 않는다. 첫 지시는 띄운 뒤 `SendMessage`(to: 세션 이름)로 배정 형식에 맞춰 보낸다.
-  - 보고를 받으면 STOP WHEN 의 끝 조건과 검증 근거를 확인하고, `lk verify <T>` 로 VERIFY 명령을 세션이 일한 worktree 에서 다시 돌린다(결과는 그 worktree git 폴더의 `lanekeeper/verify.jsonl`). 만족하면 `lk close <이름>` 으로 닫고 `STATUS.md` 에서 내린다. 부족하면 같은 세션에 다시 지시한다.
-  - `lk close` 는 세션이 옮겨 간 worktree 마다 커밋하지 않은 변경이 없고 브랜치가 원격에 있거나 main 에 병합됐을 때만 `claude stop` 과 `claude rm` 을 부른다. 세션이 일한 곳은 그 transcript 에서 찾고, 띄운 폴더는 세션이 옮겨 가지 않았거나 그 저장소로 돌아왔을 때만 띄울 때 있던 변경을 빼고 본다. 그 전에 T 번호, 일한 worktree 와 브랜치, 토큰, 소요 시간, 재지시 수, 검증 여부(`verified`)를 `.lanekeeper/closed.jsonl` 에 한 줄 남긴다. 닫는 커밋에서 통과한 `lk verify` 가 없으면 막지 않고 경고만 낸다. 띄운 폴더의 남의 파일로 거부되면 세션에 전하지 않고 `claude stop <이름>` 으로 멈춘 뒤 사용자에게 알리고 `claude rm` 을 부탁한다. 그 밖의 거부 이유(push 전, 커밋 전, transcript 없음)는 세션에 알린다.
+  - 쓰기 범위와 작업 폴더는 COORDINATION.md의 엔진별 규칙을 따른다. Claude의 경로 지정 Git 쓰기는 저장소 단위로 판정한다.
+  - Claude 작업에는 띄운 뒤 SendMessage로 첫 배정을 보낸다.
+  - 보고를 받으면 STOP WHEN 의 끝 조건과 검증 근거를 확인하고, `lk verify <T> --session <ID>` 로 VERIFY 명령을 세션이 일한 worktree 에서 다시 돌린다(결과는 그 worktree git 폴더의 `lanekeeper/verify.jsonl`). 만족하면 `lk close <이름>` 으로 닫고 `STATUS.md` 에서 내린다. 부족하면 같은 세션에 다시 지시한다.
+  - Claude 세션의 `lk close` 는 세션이 옮겨 간 worktree 마다 커밋하지 않은 변경이 없고 브랜치가 원격에 있거나 main 에 병합됐을 때만 `claude stop` 과 `claude rm` 을 부른다. 세션이 일한 곳은 그 transcript 에서 찾고, 띄운 폴더는 세션이 옮겨 가지 않았거나 그 저장소로 돌아왔을 때만 띄울 때 있던 변경을 빼고 본다. 그 전에 T 번호, 일한 worktree 와 브랜치, 토큰, 소요 시간, 재지시 수, 검증 여부(`verified`)를 `.lanekeeper/closed.jsonl` 에 한 줄 남긴다. 닫는 커밋에서 통과한 `lk verify` 가 없으면 막지 않고 경고만 낸다. 띄운 폴더의 남의 파일로 거부되면 세션에 전하지 않고 `claude stop <이름>` 으로 멈춘 뒤 사용자에게 알리고 `claude rm` 을 부탁한다. 그 밖의 거부 이유(push 전, 커밋 전, transcript 없음)는 세션에 알린다.
   - 사용자에게 결과를 올릴 때는 허브 요약 아래에 보고 원문 위치(파일 경로, 또는 세션 이름과 받은 시각)를 붙인다. 요약은 원문을 대신하지 않는다.
   - 세션을 닫기 전에 다른 세션이 그 세션의 임시 파일이나 브랜치에 기대고 있지 않은지 본다. `claude rm` 은 그 세션의 worktree 폴더와 그 작업 브랜치를 지운다. 다른 세션이 그 폴더의 파일이나 그 브랜치를 쓰고 있으면 닫지 않는다.
-  - 동시에 도는 작업 세션 상한은 `lk spawn` 이 `claude agents --json` 과 `paseo ls --global --json` 을 합쳐 끝난 세션을 빼고 세어 지킨다(이름이 `task-` 인 세션만 센다. Claude 는 `done`, Paseo 는 보관한 세션과 `status` 가 `idle` 이나 `closed` 인 세션 제외). 상한은 사용자가 정하고, 허브 폴더 `.claude/settings.json` 과 `supervisor.settings.json` 의 `env.LANEKEEPER_MAX_TASKS`(없으면 8)에 둔다. 상주 세션은 세지 않고 이 규칙으로 닫지 않는다.
+  - 상한은 LANEKEEPER_MAX_TASKS로 정한다. 기본 8이다. 직접 실행한 Codex는 같은 허브의 실행 중인 Codex 작업을 센다. 상주 세션은 제외한다.
   - 상주 세션을 새로 띄울 때(맥락 리프레시, `COORDINATION.md` 5절): 옛 세션을 `claude stop <id>` 로 멈추고 `lk spawn --resident <이름>` 으로 띄운다. 이름은 `agents.json` 의 `resident` 에 대소문자까지 같게 있어야 하고, `--cwd` 가 없으면 명부의 `cwd` 에서 연다. 멈춘 세션은 `claude agents --json` 에서 빠지고 `--all` 에만 남으니 같은 이름으로 다시 띄울 수 있다. 인수 프롬프트는 띄운 뒤 `SendMessage` 로 보낸다. 남은 옛 행과 그 worktree 는 사용자에게 `claude rm` 을 부탁한다.
-  - 저장소를 고치는 세션은 수정 전에 `<저장소>/.claude/worktrees/` 로 옮겨 가고 결과를 커밋한다. 처음 쓰는 저장소는 사용자가 한 번 `claude` 로 열어 신뢰를 승인해야 띄울 수 있다.
+  - Claude 쓰기 작업은 수정 전에 저장소 아래 .claude/worktrees/로 옮긴다. Codex는 시작할 때 지정한 폴더에서 작업한다.
 - 슈퍼바이저 세션: 여러 단계가 얽히거나 병렬로 처리할 일, 또는 사용자가 "슈퍼바이저로" 지시한 일은 슈퍼바이저로 연다.
-  - 이름은 `task-T<YYYYMMDD>-<NN>-<주제>-supervisor`, 명령은 `lk spawn --name task-T<YYYYMMDD>-<NN>-<주제>-supervisor --cwd <저장소> --effort xhigh -- --settings <허브 폴더>/supervisor.settings.json --add-dir <허브 폴더> --add-dir <필요한 다른 저장소>`.
+  - `lk spawn --name task-T<YYYYMMDD>-<NN>-<주제>-supervisor --cwd <저장소> --supervisor --effort xhigh`로 연다. 허브 폴더의 supervisor.settings.json을 적용한다.
   - 슈퍼바이저도 하위 세션을 `lk spawn`, `lk close` 로만 다룬다. `supervisor.settings.json` 의 `env.LANEKEEPER_HUB_DIR` 에 허브 폴더를 적어 두면 `lk` 가 기록을 허브에 남긴다.
   - 설정은 세션을 띄울 때만 붙는다. 실행 중인 세션에는 바뀐 설정이 반영되지 않으니, 권한이 필요한 일은 띄우기 전에 `supervisor.settings.json` 에 넣는다.
   - 슈퍼바이저가 할 수 있는 것과 막는 것은 `supervisor.settings.json` 의 permissions 와 autoMode 가 정한다. 바꾸면 이 절에 요약을 적는다.
@@ -109,7 +109,7 @@ addy-skills 플러그인이 설치돼 있을 때만 이 절을 따른다. 설치
 - 보고의 `[질문]` 줄은 허브가 스스로 답하지 않고 그대로 `decisions.json` 에 `open` 으로 올려 사용자에게 묻는다. 허브 권고는 `detail` 에만 적는다. 사용자가 답하면 그 레인에 전한다.
 - 사용자에게 묻고 답을 기다리는 질문은 물을 때 바로 `open` 으로 남긴다. 선택지는 `options`, 허브 권고는 `detail` 에 적는다. 허브 세션이 바뀌어도 사용자의 "권고대로" 가 무엇을 가리키는지 이어지게 하려는 것이다.
 - 일회성 세션의 결정은 세션을 닫기 전에 여기로 옮긴다. `STATUS.md` 에는 결정 목록을 다시 쓰지 않는다.
-- title, detail, options, decision 은 짧고 명료하게 쓴다. chan-humanizer 가 있으면 `chan-humanizer:chan-humanizer` 기준을 따른다.
+- title, detail, options, decision 은 짧고 명료하게 쓴다. 격리를 쓰지 않는 허브에서 chan-humanizer 가 있으면 `chan-humanizer:chan-humanizer` 기준을 따른다.
 
 ## STATUS.md 갱신
 
@@ -123,4 +123,4 @@ addy-skills 플러그인이 설치돼 있을 때만 이 절을 따른다. 설치
   4. 요약 대신 근거 원본의 경로를 적는다.
 - "핵심" 절에 지금 꼭 알아야 할 것을 먼저 둔다.
 - 지난 기록이 길어지면 `reports/status-archive/` 로 옮기고 맨 위에 링크만 남긴다.
-- 고칠 때마다 `chan-humanizer:chan-humanizer` 스킬(있으면)을 쓰고, MD 문법(절 제목, 표, 짧은 목록, 링크)으로 읽기 좋게 쓴다.
+- 격리를 쓰지 않으면 `chan-humanizer:chan-humanizer` 스킬(있으면)을 쓰고, MD 문법(절 제목, 표, 짧은 목록, 링크)으로 읽기 좋게 쓴다.

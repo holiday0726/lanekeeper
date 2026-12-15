@@ -1255,7 +1255,7 @@ def test_verify_runs_in_entered_worktree(hub, moved, capsys):
     got = runs(wt)
     head = git(wt, 'rev-parse', 'HEAD')
     assert [(r['task'], r['cmd'], r['exit'], r['head']) for r in got] == [(VT, PASS, 0, head), (VT, FAIL, 3, head)], got
-    assert all(set(r) == {'task', 'cmd', 'exit', 'head', 'at'} and r['at'].startswith('20') for r in got)
+    assert all(set(r) == {'task', 'cmd', 'exit', 'head', 'at', 'session'} and r['at'].startswith('20') for r in got)
     assert not git(wt, 'status', '--porcelain'), '작업 트리 밖(git 폴더)에 쓴다'
     out = capsys.readouterr().out
     assert '1' in out and 'verify.jsonl' in out
@@ -1454,7 +1454,7 @@ def test_session_profiles_are_independent(skill_home, hub, repo):
     import lk_codex as cx
     scene = next(cx.sessions(hub))[1]['instructions']
     html = c.did('--bg')[0][-1]
-    assert 'officecli' in scene and 'scene-video' in scene and 'hyperframes' not in scene
+    assert 'officecli' not in scene and 'scene-video' in scene and 'hyperframes' not in scene
     assert set(json.loads(html.splitlines()[-1])) == {'hyperframes'}
     assert 'hub-sessions' not in scene + html
 
@@ -1568,7 +1568,7 @@ def test_direct_document_session(skill_home, hub, repo, paseo, monkeypatch, caps
     row = cx.load(path)
     assert first == 'first' and row['via'] == 'direct'
     assert row['model'] == 'gpt-6.3-astra' and row['effort'] == 'high'
-    assert 'chan-humanizer' in row['instructions'] and 'officecli' in row['instructions']
+    assert 'chan-humanizer' in row['instructions'] and '"officecli":' not in row['instructions']
     assert 'scene-video' not in row['instructions']
     assert 'skills.include_instructions=false' in cx.args(row) and 'read-only' in cx.args(row)
     row.update(status='idle', thread_id='a0b12340-1111-4861-b630-68ed9c616268', reply='hello')
@@ -1612,3 +1612,123 @@ def test_direct_codex_hub(skill_home, hub, monkeypatch):
     [cmd] = calls
     assert 'skills.include_instructions=false' in cmd
     assert 'hub-sessions' in cmd[-1] and 'officecli' not in cmd[-1]
+
+
+def test_document_routing_and_conditional_skills(skill_home, hub, capsys):
+    def route(*args):
+        capsys.readouterr()
+        assert lk.main(['skills', 'explain', '--hub', str(hub), *args]) == 0
+        return json.loads(capsys.readouterr().out)
+
+    doc = route('--category', 'document', '--task', '한국어 문장 교정')
+    assert doc['engine'] == 'codex' and set(doc['skills']) == {'chan-humanizer'}
+    anti = route('--category', 'document', '--engine', 'antigravity')
+    assert anti['engine'] == 'antigravity' and anti['effort'] is None
+    assert anti['model'] == 'gemini-4-neon-high'
+    for cat in ['document', 'scene-video']:
+        slides = route('--category', cat, '--task', 'PPTX로 제작')
+        assert slides['engine'] == 'codex' and 'officecli' in slides['skills']
+        assert slides['matched'] == ['officecli']
+        assert lk.main(['skills', 'route', '--hub', str(hub), '--category', cat, '--task', 'PPTX',
+                        '--engine', 'antigravity']) == 2
+    assert lk.main(['skills', 'route', '--hub', str(hub), '--category', 'scene-video',
+                    '--engine', 'antigravity']) == 2
+
+
+def test_anti_document_assignment_and_privacy(skill_home, hub, repo, paseo):
+    args = ['spawn', '--name', PNAME, '--hub', str(hub), '--cwd', str(repo), '--category', 'document',
+            '--engine', 'antigravity', '--message', 'PRIVATE KOREAN DRAFT']
+    for flag in ['--read-only', '--effort', '--scope']:
+        assert lk.main(args + [flag] + ([] if flag == '--read-only' else ['high']), claude=Claude(), paseo=paseo) == 2
+    assert not paseo.did('run')
+    assert lk.main(args, claude=Claude(), paseo=paseo) == 0
+    cmd = paseo.did('run')[0]
+    assert cmd[cmd.index('--provider') + 1] == 'antigravity' and '--thinking' not in cmd
+    assert 'chan-humanizer' in cmd[-1] and cmd[-1].endswith('PRIVATE KOREAN DRAFT')
+    assert 'PRIVATE KOREAN DRAFT' not in next((hub / '.lanekeeper/tasks').glob('*.json')).read_text(encoding='utf-8')
+
+
+def test_missing_required_skill_and_management_fallback(skill_home, hub, capsys):
+    sk = skill_home
+    sk.skill_files({}, hub, False)['scene-video'].unlink()
+    assert lk.main(['skills', 'route', '--category', 'scene-video', '--hub', str(hub)]) == 2
+    (hub / '.claude/skills/hub-sessions/SKILL.md').unlink()
+    assert 'hub-sessions' in sk.plan(None, hub, True)['skills']
+    sk.skill_files({}, hub, False)['officecli'].unlink()
+    base = ['skills', 'route', '--category', 'document', '--hub', str(hub)]
+    assert lk.main(base) == 0
+    assert lk.main(base + ['--task', '발표자료 제작']) == 2
+
+
+def test_skill_sync_preserves_group_and_uses_only_requested_extras(skill_home, tmp_path, hub, capsys):
+    sk = skill_home
+    group = sk.location().parent / 'groups/document.json'
+    group.write_text('{"model":"my-choice"}')
+    catalog = tmp_path / 'catalog'
+    folder = catalog / 'bundles/hub-document'
+    folder.mkdir(parents=True)
+    (folder / 'SKILL.md').write_text('# 문서\n기본 후보 — chan-humanizer officecli\n선택 후보 — paseo', encoding='utf-8')
+    (catalog / 'routes.json').write_text('{}')
+    (catalog / 'dependencies.json').write_text('{}')
+    assert lk.main(['skills', 'sync', '--catalog', str(catalog)]) == 0
+    capsys.readouterr()
+    assert lk.main(['skills', 'route', '--category', 'document', '--hub', str(hub)]) == 0
+    doc = json.loads(capsys.readouterr().out)
+    assert doc['model'] == 'my-choice' and set(doc['skills']) == {'chan-humanizer', 'hub-document'}
+    assert sk.load(group) == {'model': 'my-choice'}
+
+
+def test_project_route_without_embedding(skill_home, hub, repo, monkeypatch, capsys):
+    (repo / 'storyboard.md').touch()
+    (repo / 'scene.py').touch()
+    monkeypatch.setattr(skill_home, 'embed', lambda *a: pytest.fail('unexpected request'))
+    assert lk.main(['skills', 'route', '--task', 'S11 베어링 2초 더 보여줘',
+                    '--cwd', str(repo), '--hub', str(hub)]) == 0
+    assert json.loads(capsys.readouterr().out)['category'] == 'scene-video'
+
+
+def test_verify_follows_session_not_last_assignment(hub, repo):
+    for key, cmd in [('first', 'echo first'), ('second', 'echo second')]:
+        lk.record_spawn(str(hub), str(repo), VT, [cmd],
+                        dict(id=key, name=NAME + key, cwd=str(repo), engine='codex'))
+    assert verify(Claude(), hub, NAME + 'first') == 0
+    assert runs(repo)[-1]['cmd'] == 'echo first' and runs(repo)[-1]['session'] == 'first'
+    assert verify(Claude(), hub, VT, '--session', 'first') == 0
+    assert runs(repo)[-1]['cmd'] == 'echo first'
+    assert verify(Claude(), hub, NAME + 'first', '--session', 'second') == 2
+    assert not lk.verify_record(str(hub), str(repo), str(repo), VT, 'second')['runs']
+    assert verify(Claude(), hub, VT) == 0 and runs(repo)[-1]['cmd'] == 'echo second'
+
+
+def test_resume_limit_recovery_and_dashboard(skill_home, repo, hub, monkeypatch):
+    import lk_codex as cx
+    monkeypatch.setenv('LANEKEEPER_MAX_TASKS', '1')
+    def run(*argv):
+        return lk.main([*argv, '--hub', str(hub)], claude=Claude())
+    assert run('spawn', '--name', NAME, '--cwd', str(repo), '--engine', 'codex') == 0
+    path, row = next(cx.sessions(hub))
+    row.update(status='idle', thread_id='thread-a')
+    cx.save(path, row)
+    assert run('spawn', '--name', PNAME, '--cwd', str(repo), '--engine', 'codex') == 0
+    assert run('send', NAME, 'resume') == 2
+    assert run('wait', PNAME, '--timeout', '0') == 124
+    other = cx.lookup(hub, PNAME)
+    state = cx.load(other)
+    state.update(status='running', worker_pid=os.getpid())
+    cx.save(other, state)
+    assert run('recover', PNAME) == 2
+    monkeypatch.setattr(cx, 'alive', lambda pid: False)
+    assert run('recover', PNAME) == 0 and run('wait', PNAME) == 1
+    assert run('send', NAME, 'resume') == 0
+    rows = server.managed_codex([dict(sessionId='thread-a', cwd=str(repo))], str(hub), {}, {})
+    assert len(rows) == 2
+    assert rows[0]['name'] == NAME and rows[0]['group'] == 'task' and rows[0]['state'] == 'idle'
+
+
+def test_supervisor_profile(skill_home, hub, repo, monkeypatch):
+    monkeypatch.setenv('LANEKEEPER_ROUTED_HUB', '1')
+    (hub / 'supervisor.settings.json').write_text('{}')
+    c = Claude()
+    assert spawn(c, '--supervisor', '--name', NAME+'-supervisor', '--cwd', str(repo), '--hub', str(hub)) == 0
+    command = c.did('--bg')[0]
+    assert '--settings' in command and 'hub-sessions' in command[-1] and 'officecli' not in command[-1]

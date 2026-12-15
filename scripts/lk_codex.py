@@ -14,11 +14,13 @@ ISOLATE = ['--strict-config', '-c', 'skills.include_instructions=false', '--disa
 
 
 def parser(sub, spawn):
-    spawn.add_argument('--message', help='Codex 첫 배정문. - 는 표준 입력')
-    for command in ('send', 'status'):
+    spawn.add_argument('--message', help='Codex 또는 Antigravity 문서 첫 배정문. - 는 표준 입력')
+    for command in ('send', 'status', 'wait', 'recover'):
         p = sub.add_parser(command, help='직접 실행한 Codex 세션에 배정하거나 결과를 확인한다')
         p.add_argument('key', help='작업 이름 또는 lk 세션 ID')
         p.add_argument('--hub', default='')
+        if command == 'wait':
+            p.add_argument('--timeout', type=int, default=300)
         if command == 'send':
             p.add_argument('message', help='다음 요청. - 는 표준 입력')
 
@@ -54,15 +56,60 @@ def lookup(hub, key):
 
 @contextlib.contextmanager
 def lock(path):
-    marker = path.with_suffix('.lock')
-    try:
-        marker.open('x').close()
-    except FileExistsError:
-        raise ValueError('다른 세션 명령이 진행 중이다')
-    try:
+    # The OS releases this lock even if the CLI exits between two writes.
+    with path.with_suffix('.lock').open('a+b') as stream:
+        stream.seek(0)
+        if os.name == 'nt':
+            import msvcrt
+            msvcrt.locking(stream.fileno(), msvcrt.LK_LOCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(stream, fcntl.LOCK_EX)
         yield
-    finally:
-        marker.unlink()
+
+
+def gate(hub):
+    root = folder(hub)
+    root.mkdir(parents=True, exist_ok=True, mode=0o700)
+    return lock(root / 'capacity')
+
+
+def alive(pid):
+    if not pid:
+        return False
+    if os.name == 'nt':
+        import ctypes
+        from ctypes import wintypes
+        kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+        kernel.OpenProcess.restype = wintypes.HANDLE
+        handle = kernel.OpenProcess(0x100000, False, pid)
+        if not handle:
+            return ctypes.get_last_error() != 87
+        try:
+            return kernel.WaitForSingleObject(wintypes.HANDLE(handle), 0) != 0
+        finally:
+            kernel.CloseHandle(wintypes.HANDLE(handle))
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def recover(path):
+    with lock(path):
+        row = load(path)
+        if row['status'] not in ('running', 'ready'):
+            raise ValueError('복구할 실행이 없다')
+        if any(alive(row.get(k)) for k in ('worker_pid', 'cli_pid')):
+            raise ValueError('실행 중인 프로세스가 있어 복구할 수 없다')
+        if 'worker_pid' not in row and row['status'] == 'running':
+            raise ValueError('이전 버전 기록에 PID가 없어 종료 여부를 확인할 수 없다')
+        row.update(status='error', error='프로세스 종료 확인. lk send 로 재개하거나 lk close 로 닫는다',
+                   updated=time.time())
+        save(path, row)
 
 
 def message(raw):
@@ -102,12 +149,14 @@ def start(path, text):
         row = load(path)
         if row['status'] not in ('ready', 'idle', 'error'):
             raise ValueError('실행 중이거나 닫힌 세션이다')
-        row.update(status='running', reply='', error='', updated=time.time())
+        row.update(status='running', reply='', error='', updated=time.time(), worker_pid=None, cli_pid=None)
         save(path, row)
         try:
             proc = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), str(path)],
                                     stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                     start_new_session=True)
+            row['worker_pid'] = proc.pid
+            save(path, row)
             with proc.stdin:
                 proc.stdin.write(text.encode('utf-8'))
         except OSError as e:
@@ -118,9 +167,9 @@ def start(path, text):
 
 
 def worker(path):
+    text = sys.stdin.buffer.read().decode('utf-8')
     row = load(path)
     try:
-        text = sys.stdin.buffer.read().decode('utf-8')
         if not text.strip():
             raise ValueError('배정문을 읽지 못했다')
         env = {k: v for k, v in os.environ.items() if not k.startswith('PASEO_') and
@@ -130,6 +179,8 @@ def worker(path):
         with (path.parent / 'stderr.log').open('wb') as err:
             with subprocess.Popen([shutil.which('codex') or 'codex', *args(row)], cwd=row['cwd'], env=env,
                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err) as p:
+                row['cli_pid'] = p.pid
+                save(path, row)
                 with p.stdin:
                     p.stdin.write(prompt.encode('utf-8'))
                 for line in p.stdout:
@@ -146,6 +197,10 @@ def worker(path):
                     elif kind == 'turn.completed':
                         completed = True
                         row['usage'] = event.get('usage')
+                        totals = row.setdefault('total_usage', {})
+                        for key, value in (row['usage'] or {}).items():
+                            if isinstance(value, int):
+                                totals[key] = totals.get(key, 0) + value
                     elif kind == 'turn.failed':
                         row['error'] = str(event.get('error', 'turn.failed'))[:500]
         if p.returncode or not completed or not row.get('thread_id'):
@@ -162,11 +217,23 @@ def command(a, hub):
     if not path:
         raise ValueError('직접 실행 중인 Codex 세션이 없다')
     if a.cmd == 'send':
-        start(path, message(a.message))
+        start(path, a.message)
     else:
+        if a.cmd == 'recover':
+            with gate(hub):
+                recover(path)
         row = load(path)
+        if a.cmd == 'wait':
+            deadline = time.monotonic() + a.timeout
+            while row['status'] in ('ready', 'running'):
+                if time.monotonic() >= deadline:
+                    return 124
+                time.sleep(.25)
+                row = load(path)
         row.pop('instructions', None)
         print(json.dumps(row, ensure_ascii=False, indent=2))
+        if a.cmd == 'wait' and row['status'] != 'idle':
+            return 1
     return 0
 
 

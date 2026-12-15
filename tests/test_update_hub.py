@@ -217,7 +217,7 @@ def test_base_recorded_for_unchanged_files():
     tmp, home, hub = make_hub()
     shutil.rmtree(os.path.join(hub, '.lanekeeper'))
     out, s = update(home, hub)
-    assert s['changed'] == 0 and s['manual'] == [] and s['base'] == 4, s
+    assert s['changed'] == 0 and s['manual'] == [] and s['base'] == 5, s
     out, s = update(home, hub, '--apply')
     assert s['backup'] is None and os.path.isfile(os.path.join(hub, '.lanekeeper', 'base', 'CLAUDE.md')), s
     out, s = update(home, hub)

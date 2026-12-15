@@ -5,7 +5,9 @@
   lk skills route --task <요약> | --category <분류> | --skill <이름> | --management
   lk hub [--engine claude|codex] [--hub <허브>]
   lk send <이름 또는 id> <배정문 또는 ->
-  lk status <이름 또는 id>
+  lk status|wait|recover <이름 또는 id>
+  lk doctor|list|usage
+  lk skills sync [--catalog <Skills Hub>]
   lk spawn --name task-T<YYYYMMDD>-<NN>-<주제> --cwd <저장소> [--engine claude|codex|antigravity] [--model <id>]
            [--category <분류> | --skill <이름> | --task <요약>] [--effort high] [--verify "<명령>"]... [--scope <경로>]... [--read-only] [--hub <허브>]
            [-- <claude 나 paseo run 인자>...]
@@ -18,7 +20,7 @@
 엔진: 기본 claude 는 claude --bg 로 띄운다. codex 는 직접 codex exec 로 띄우고 lk send 로 같은 스레드를 이어 쓴다.
   이전 Paseo 연동을 명시한 paseo-codex 와 antigravity 는 Paseo CLI 로 띄운다:
   paseo run --no-wait --json --title <이름> --provider <엔진> [--model <id>] [--thinking <effort>] --mode full-access
-  --cwd <저장소> [-- 뒤 인자] "<대기 한 줄>". 첫 배정과 그 뒤 메시지는 허브가 paseo send 로 보낸다(lk 밖).
+  --cwd <저장소> [-- 뒤 인자] "<대기 한 줄>". 문서 묶음은 첫 배정을 --message 로 전달한다. 후속 요청은 paseo send 를 사용한다.
   paseo-codex 는 --effort 를 --thinking 으로 넘기고, antigravity 는 thinking 이 없어 --effort 를 거부한다(모델 id 로 고른다).
   paseo 를 부를 때 PASEO_AGENT_ID, PASEO_WORKSPACE_ID 는 뺀다. 허브가 Paseo 세션이면 이 둘이 물려 오는데, 두면 paseo run 이
   --cwd 를 버리고 허브 폴더에 허브의 자식으로 띄운다(허브를 보관하면 같이 보관된다). paseo 가 없으면 claude 엔진은 그대로다.
@@ -39,14 +41,14 @@ spawn 기록: <허브>/.lanekeeper/tasks/<T>.json 과 <저장소 git 공통 폴�
   {"task": "T-YYYYMMDD-NN", "verify": ["명령", ...], "sessions": [{"name", "id", "cwd", "spawned_at", "by", "args",
    "git_at_spawn": {"head", "dirty": [git status --porcelain 줄]} 또는 null, "scope": [절대 경로], "read_only": true}],
    "updated_at": ISO}
-  --verify 없이 같은 T 로 또 띄우면 앞의 verify 를 둔다. scope 와 read_only 는 준 세션 항목에만 있다(한 T 의 다른 세션에
+  검증 명령은 각 세션에 저장한다. 최상위 verify 는 이전 버전 호환용이다. scope 와 read_only 는 준 세션 항목에만 있다(한 T 의 다른 세션에
   옮지 않는다). 상대 --scope 는 --cwd 기준 절대 경로로 둔다. 둘을 함께 주면 거부한다.
 쓰기 범위: hooks/lane_guard.py 가 훅 입력의 session_id 로 허브 쪽 기록에서 이 항목을 찾아 범위 밖 쓰기나(scope) 모든
   쓰기를(read_only) 막는다. 항목의 id 는 claude --bg 출력의 짧은 id 로 sessionId 앞 8자리다. Paseo 엔진(codex,
   antigravity)에는 lanekeeper 훅이 돌지 않아 경고하고 기록에만 남긴다.
 verify: T 기록의 verify 명령을 세션이 일한 폴더(lk close 와 같게 transcript 의 session_places 로 찾음. Paseo 세션은 띄운
   폴더)에서 셸로 돌리고, 그 폴더의 git rev-parse --git-dir 아래 lanekeeper/verify.jsonl 에 명령마다 한 줄
-  {"task", "cmd", "exit", "head", "at"} 를 남긴다. 작업 트리 밖이라 "변경 없음" 검사에 걸리지 않는다. 기록에 세션이 여럿이면
+  {"task", "session", "cmd", "exit", "head", "at"} 를 남긴다. 작업 트리 밖이라 "변경 없음" 검사에 걸리지 않는다. 기록에 세션이 여럿이면
   마지막 것(--session 으로 고름). claude agents 에 없는 세션은 짧은 id 로 transcript 파일을 찾는다. 하나라도 실패면 1.
 close: claude agents --json 의 cwd 는 믿을 수 없어(떠 있는 세션은 옮겨 간 worktree 일 때도 있고, 멈춘 세션은 띄운 폴더다)
   세션이 일한 곳은 그 transcript 에서 찾는다(session_places).
@@ -307,6 +309,11 @@ def record_paths(hub, cwd, t):
 def record_spawn(hub, cwd, t, verify, sess):
     paths = record_paths(hub, cwd, t)
     rec = next((d for d in map(read_json, paths) if isinstance(d, dict)), None) or {'task': t, 'verify': [], 'sessions': []}
+    # Keep legacy commands with their original sessions before rewriting the T summary.
+    for old in rec.get('sessions', []):
+        if isinstance(old, dict):
+            old.setdefault('verify', list(rec.get('verify') or []))
+    sess['verify'] = list(verify)
     if verify:
         rec['verify'] = list(verify)
     rec.setdefault('sessions', []).append(sess)
@@ -383,7 +390,7 @@ def spawn(a, extra, claude, paseo):
         raise Refuse('--name(작업 세션)이나 --resident(상주 세션) 중 하나만 준다')
     routed = bool(a.category or a.skill or a.task is not None)
     if a.resident:
-        if routed or a.message is not None:
+        if routed or a.message is not None or a.supervisor:
             raise Refuse('--resident 는 작업 배정을 받지 않는다')
         a.engine = a.engine or 'claude'
         if a.engine != 'claude':
@@ -407,8 +414,18 @@ def spawn(a, extra, claude, paseo):
     if not os.path.isdir(cwd):
         raise Refuse('폴더가 없다: ' + cwd)
     limits = write_limits(a, cwd)
+
     selection = None
-    if routed or os.environ.get('LANEKEEPER_ROUTED_HUB') == '1':
+    if a.supervisor:
+        if routed or extra or a.engine not in (None, 'claude') or not a.name.endswith('-supervisor'):
+            raise Refuse('--supervisor 는 Claude 관리 세션 이름 끝에 -supervisor를 붙여 사용한다')
+        settings = os.path.join(hub, 'supervisor.settings.json')
+        if not os.path.isfile(settings):
+            raise Refuse('supervisor.settings.json 이 없다')
+        plan = lk_skills.plan(None, hub, management=True)
+        extra = [lk_skills.FLAG, '--settings', settings, '--add-dir', hub,
+                 '--append-system-prompt', lk_skills.prompt(plan)]
+    elif routed or os.environ.get('LANEKEEPER_ROUTED_HUB') == '1':
         if extra:
             raise Refuse('격리된 작업 세션은 -- 뒤 인자를 받지 않는다')
         selection = lk_skills.plan(a, hub)
@@ -421,13 +438,19 @@ def spawn(a, extra, claude, paseo):
     direct = a.engine == 'codex'
     if direct and (extra or a.scope):
         raise Refuse('Codex는 --scope 또는 -- 뒤 인자를 지원하지 않는다. --read-only 또는 별도 worktree를 사용한다')
-    if a.message is not None and not direct:
-        raise Refuse('--message 는 직접 실행하는 Codex 세션 전용이다')
+    anti = a.engine == 'antigravity' and selection is not None
+    if anti:
+        if limits:
+            raise Refuse('Antigravity 문서 세션은 쓰기 제한을 지원하지 않는다. Codex를 사용한다')
+        if not a.message:
+            raise Refuse('Antigravity 문서 작업은 --message로 첫 요청을 보낸다')
+    if a.message is not None and not (direct or anti):
+        raise Refuse('--message 는 Codex 또는 Antigravity 문서 세션에서만 사용한다')
     if direct:
         first = lk_codex.message(a.message) if a.message is not None else WAIT_PROMPT
         rows, prow = [], []
     else:
-        rows = agents(claude)
+        rows = [] if anti and not shutil.which('claude') else agents(claude)
         prow = [r for r in paseo_rows(paseo, need=a.engine != 'claude') if r.get('status') not in PASEO_FINISHED]
     rows += [r for _, r in lk_codex.sessions(hub) if r['status'] in ('ready', 'running') or r['name'] == a.name]
     dup = [str(r.get('id') or r.get('sessionId') or '') for r in rows if r.get('name') == a.name] + [
@@ -454,7 +477,8 @@ def spawn(a, extra, claude, paseo):
     else:
         if a.engine == 'paseo-codex':
             a.engine = 'codex'
-        sess = spawn_paseo(a, extra, paseo, cwd)
+        first = lk_skills.prompt(selection) + '\n\n' + lk_codex.message(a.message) if anti else WAIT_PROMPT
+        sess = spawn_paseo(a, extra, paseo, cwd, first)
     sess.setdefault('cwd', cwd)
     sess.setdefault('git_at_spawn', base)
     if selection:
@@ -534,8 +558,8 @@ def paseo_workspace(paseo, cwd):
     return ''
 
 
-def spawn_paseo(a, extra, paseo, cwd):
-    """paseo run 으로 codex, antigravity 세션을 띄운다. 첫 배정은 허브가 paseo send 로 보내니 대기 한 줄만 준다.
+def spawn_paseo(a, extra, paseo, cwd, first=WAIT_PROMPT):
+    """paseo run 으로 codex, antigravity 세션을 띄운다. 문서 배정은 첫 요청을 직접 전달하고 기존 연동은 한 줄 대기한다.
 
     --no-wait 가 없으면 paseo run 은 첫 차례가 끝날 때까지 기다린다. --json 의 stdout 은 {agentId, status, provider, cwd,
     title} 하나이고 workspace 안내는 stderr 로 간다. codex 는 --effort 를 --thinking 으로 넘긴다(low..ultra).
@@ -547,7 +571,7 @@ def spawn_paseo(a, extra, paseo, cwd):
     wid = paseo_workspace(paseo, cwd)
     args = (['run', '--no-wait', '--json', '--title', a.name, '--provider', a.engine] +
             (['--model', a.model] if a.model else []) + (['--thinking', a.effort] if a.effort else []) +
-            ['--mode', PASEO_MODE, '--cwd', cwd] + (['--workspace', wid] if wid else []) + extra + [WAIT_PROMPT])
+            ['--mode', PASEO_MODE, '--cwd', cwd] + (['--workspace', wid] if wid else []) + extra + [first])
     code, out, err = paseo(args)
     if code != 0:
         raise Fail('paseo run 이 실패했다(종료 코드 %d): %s. 기록을 남기지 않았다' % (code, (err.strip() or out.strip())[:600]))
@@ -560,6 +584,8 @@ def spawn_paseo(a, extra, paseo, cwd):
         raise Fail('paseo run 출력에서 agentId 를 읽지 못했다. paseo ls --global 에서 %s 를 찾아 확인한다. '
                    '기록을 남기지 않았다: %s' % (a.name, out.strip()[:300]))
     sess = {'name': a.name, 'id': pid, 'engine': a.engine, 'model': a.model or '', 'args': args}
+    if first != WAIT_PROMPT:
+        sess['args'] = args[:-1] + ['<assignment>']
     got = os.path.expanduser(str(res.get('cwd') or ''))
     if got and not same(got, cwd):   # 띄울 때 상태는 cwd 에서 본 것이라 그 폴더에는 맞지 않는다. lk close 가 엄하게 본다
         print('lk: paseo 가 %s 대신 %s 에 띄웠다. paseo inspect %s 로 확인한다' % (cwd, got, pid), file=sys.stderr)
@@ -787,11 +813,13 @@ def roster_task(hub, name):
     return str(v.get('task') or '') if isinstance(v, dict) else ''
 
 
-def verify_record(hub, launch, cwd, t):
+def verify_record(hub, launch, cwd, t, session=None):
     """spec 은 lk spawn 기록(띄운 폴더나 세션 폴더 저장소)에서, runs 는 세션이 일한 폴더의 git 폴더에서 읽는다."""
     paths = (record_paths(hub, launch, t) + record_paths(hub, cwd, t)[1:]) if t else []
-    spec = next((d.get('verify') for d in map(read_json, paths)
-                 if isinstance(d, dict) and isinstance(d.get('verify'), list)), [])
+    record = next((d for d in map(read_json, paths) if isinstance(d, dict)), {})
+    entries = record.get('sessions', [])
+    match = next((r for r in reversed(entries) if session and r.get('id') == session), {})
+    spec = match.get('verify', record.get('verify', [])) if match or not entries else []
     runs = []
     gd = git_out(cwd, 'rev-parse', '--git-dir') if cwd and os.path.isdir(cwd) else None
     if gd:
@@ -799,7 +827,14 @@ def verify_record(hub, launch, cwd, t):
             with open(os.path.join(cwd, gd, 'lanekeeper', 'verify.jsonl'), encoding='utf-8') as f:
                 for line in f:
                     try:
-                        runs.append(json.loads(line))
+                        run = json.loads(line)
+                        if not isinstance(run, dict) or run.get('task') != t:
+                            continue
+                        if run.get('session') and run['session'] != session:
+                            continue
+                        if not run.get('session') and (len(entries) > 1 or (entries and not match)):
+                            continue
+                        runs.append(run)
                     except ValueError:
                         continue
         except OSError:
@@ -915,7 +950,7 @@ def run_verify(cmd, cwd):
 def verify(a, claude):
     """T 기록의 검증 명령을 세션이 일한 폴더에서 돌리고 <git-dir>/lanekeeper/verify.jsonl 에 명령마다 한 줄 남긴다.
 
-    줄은 {"task", "cmd", "exit", "head", "at"} 이다. git 폴더라 작업 트리의 변경 검사에 걸리지 않고, lk close 가 같은 자리를
+    줄은 {"task", "session", "cmd", "exit", "head", "at"} 이다. git 폴더라 작업 트리의 변경 검사에 걸리지 않고, lk close 가 같은 자리를
     읽는다(verify_record). 모두 통과면 0, 하나라도 실패면 1, 돌리기 전에 거부하면 2.
     """
     hub = need_hub(a)
@@ -926,16 +961,23 @@ def verify(a, claude):
     rec = read_json(path)
     if not isinstance(rec, dict):
         raise Refuse('lk spawn 기록이 없다: %s' % path)
-    cmds = [c for c in rec.get('verify') or [] if isinstance(c, str) and c.strip()]
-    if not cmds:
-        raise Refuse('%s 기록에 검증 명령이 없다. 띄울 때 lk spawn --verify "<명령>" 으로 준다' % t)
     sessions = [s for s in rec.get('sessions') or [] if isinstance(s, dict)]
+    if a.task != t:
+        sessions = [s for s in sessions if s.get('name') == a.task]
     if a.session:
         sessions = [s for s in sessions if a.session in (s.get('name'), s.get('id'))]
     if not sessions:
-        raise Refuse('%s 기록에 %s세션이 없다' % (t, a.session + ' ' if a.session else ''))
-    # 기본은 마지막에 띄운 세션이되, 같은 T 의 읽기 전용 검토 세션은 쓰지 않으니 그 폴더에서 돌리지 않는다
-    sess = sessions[-1] if a.session else ([s for s in sessions if s.get('read_only') is not True] or sessions)[-1]
+        if not rec.get('verify') and not rec.get('sessions'):
+            raise Refuse('%s 기록에 검증 명령이 없다' % t)
+        raise Refuse('%s 기록에 해당 세션이 없다' % t)
+    if (a.session or a.task != t) and len(sessions) > 1:
+        raise Refuse('같은 이름의 세션이 여러 개다. --session ID로 선택한다')
+    if not a.session and a.task == t:
+        sessions = [s for s in sessions if s.get('read_only') is not True] or sessions
+    sess = sessions[-1]
+    cmds = [c for c in sess.get('verify', rec.get('verify')) or [] if isinstance(c, str) and c.strip()]
+    if not cmds:
+        raise Refuse('%s 기록에 검증 명령이 없다. lk spawn --verify 로 지정한다' % t)
     where, why = session_workdir(sess, claude)
     if not where:
         raise Refuse('%s(%s): %s' % (sess.get('name') or t, sess.get('id') or '', why))
@@ -951,7 +993,8 @@ def verify(a, claude):
         try:
             os.makedirs(os.path.dirname(out), exist_ok=True)
             with open(out, 'a', encoding='utf-8', newline='\n') as f:
-                f.write(json.dumps({'task': t, 'cmd': cmd, 'exit': code, 'head': head, 'at': iso(time.time())},
+                f.write(json.dumps({'task': t, 'cmd': cmd, 'exit': code, 'head': head, 'at': iso(time.time()),
+                                    'session': sess.get('id')},
                                    ensure_ascii=False) + '\n')
         except OSError as e:
             raise Fail('검증 기록을 남기지 못했다(%s): %s' % (out, e))
@@ -980,7 +1023,7 @@ def close_record(r, rows, hub, t, places, work, path):
     now, started = time.time(), r.get('startedAt')
     started = started / 1000 if isinstance(started, (int, float)) else None
     last = os.path.getmtime(path) if path else None
-    v = verify_record(hub, cwd, work['path'], t)
+    v = verify_record(hub, cwd, work['path'], t, r.get('id'))
     ok, note = verified_of(v, t, work['head'])
     return {'closed_at': iso(now), 'task': t, 'name': name, 'id': r.get('id'), 'sessionId': sid, 'cwd': cwd,
             'workdir': work['path'], 'branch': work['branch'], 'head': work['head'], 'git': work['git'], 'places': places,
@@ -994,6 +1037,11 @@ def close_record(r, rows, hub, t, places, work, path):
 
 def append_once(path, rec):
     """같은 sessionId 줄이 이미 있으면 쓰지 않는다(rm 이 실패해 다시 닫을 때)."""
+    if rec.get('task'):
+        record = read_json(os.path.join(os.path.dirname(path), 'tasks', rec['task'] + '.json')) or {}
+        for entry in record.get('sessions', []):
+            if entry.get('id') == rec.get('id') and entry.get('skill_profile'):
+                rec['skill_profile'] = entry['skill_profile']
     try:
         with open(path, encoding='utf-8') as f:
             for line in f:
@@ -1027,7 +1075,7 @@ def paseo_record(p, info, rows, hub, t, place):
     now, started, last = time.time(), stamp(info.get('CreatedAt')), stamp(info.get('UpdatedAt'))
     provider, model = str(info.get('Provider') or ''), str(info.get('Model') or '')
     model = '' if model == '-' else model   # inspect.js 는 모델을 모르면 "-" 를 낸다
-    v = verify_record(hub, cwd, cwd, t)
+    v = verify_record(hub, cwd, cwd, t, pid)
     ok, note = verified_of(v, t, place['head'])
     return {'closed_at': iso(now), 'via': 'paseo', 'engine': provider, 'provider': provider + ('/' + model if model else ''),
             'task': t, 'name': str(p.get('name') or ''), 'id': pid, 'sessionId': pid, 'cwd': cwd, 'workdir': cwd,
@@ -1108,7 +1156,7 @@ def close_direct(hub, path):
                     UpdatedAt=iso(row.get('updated', row['created'])))
         rec = paseo_record(row, info, [], hub, t, place)
         rec.pop('paseo_last_usage', None)
-        rec.update(via='codex', sessionId=row.get('thread_id', ''), tokens=row.get('usage'))
+        rec.update(via='codex', sessionId=row.get('thread_id', ''), tokens=row.get('total_usage', row.get('usage')))
         append_once(os.path.join(hub, STATE, 'closed.jsonl'), rec)
         warn_unverified(rec)
         row['status'] = 'closed'
@@ -1122,7 +1170,7 @@ def close(a, claude, paseo):
     direct = lk_codex.lookup(hub, a.key)
     if direct:
         return close_direct(hub, direct)
-    rows = agents(claude, all_=True)
+    rows = [] if claude is run_claude and not shutil.which('claude') else agents(claude, all_=True)
     hit = [r for r in rows if a.key and (r.get('name') == a.key or r.get('id') == a.key)]
     prow = paseo_rows(paseo, need=False, lost='Paseo 세션은 찾지 못했다')
     phit = [r for r in prow if a.key and a.key in (r.get('name'), r.get('id'), r.get('shortId'))]
@@ -1169,6 +1217,34 @@ def close(a, claude, paseo):
     return 0
 
 
+def overview(action, hub, claude, paseo):
+    if action == 'doctor':
+        return lk_skills.doctor(hub)
+    if action == 'usage':
+        history = os.path.join(hub, STATE, 'closed.jsonl')
+        records = []
+        if os.path.isfile(history):
+            with open(history, encoding='utf-8') as f:
+                for line in f:
+                    if line.strip():
+                        r = json.loads(line)
+                        records.append({k: r.get(k) for k in ('task', 'name', 'id', 'tokens', 'skill_profile', 'verified')})
+    else:
+        records = [{k: r.get(k) for k in ('id', 'name', 'task', 'engine', 'status', 'model', 'thread_id')}
+                   for _, r in lk_codex.sessions(hub)]
+        if shutil.which('claude'):
+            try:
+                records.extend(dict(id=r.get('id'), name=r.get('name'), engine='claude', status=r.get('status'))
+                               for r in agents(claude))
+            except Fail as e:
+                print(str(e), file=sys.stderr)
+        if shutil.which('paseo'):
+            records.extend(dict(id=r.get('id'), name=r.get('name'), engine=r.get('provider'), status=r.get('status'))
+                           for r in paseo_rows(paseo, need=False))
+    print(json.dumps(records, ensure_ascii=False, indent=2))
+    return 0
+
+
 def main(argv=None, claude=run_claude, paseo=None):
     paseo = paseo or run_paseo   # 부를 때 푼다. 시험이 lk.run_paseo 를 바꿔 끼운다
     argv = list(sys.argv[1:] if argv is None else argv)
@@ -1190,11 +1266,15 @@ def main(argv=None, claude=run_claude, paseo=None):
     sp.add_argument('--effort', default=None, help='claude --effort(기본 high, 복잡한 일은 xhigh). codex 는 model_reasoning_effort, paseo-codex 는 --thinking 으로 '
                                                    '넘기고 없으면 provider 기본값. antigravity 는 받지 않는다(모델 id 로 고른다)')
     sp.add_argument('--verify', action='append', default=[], metavar='명령', help='완료 확인 명령(여러 번)')
+    sp.add_argument('--supervisor', action='store_true', help='허브의 supervisor.settings.json을 쓰는 Claude 관리 세션')
     sp.add_argument('--scope', action='append', default=[], metavar='경로',
                     help='이 세션이 쓸 수 있는 경로(여러 번). 상대 경로는 --cwd 기준. 밖은 lane_guard 훅이 막는다(claude 엔진만)')
-    sp.add_argument('--read-only', action='store_true', help='이 세션의 쓰기를 모두 lane_guard 훅이 막는다(claude 엔진만)')
+    sp.add_argument('--read-only', action='store_true', help='Claude 훅 또는 Codex 읽기 전용 샌드박스 사용')
     sp.add_argument('--hub', default='', help='허브 폴더')
     lk_skills.parser(sub, sp)
+    for action in ('doctor', 'list', 'usage'):
+        op = sub.add_parser(action)
+        op.add_argument('--hub', default='')
     cp = sub.add_parser('close', help='기록을 남기고 닫는다. 직접 실행한 Codex는 작업 완료 후 닫는다')
     cp.add_argument('key', metavar='이름|id')
     cp.add_argument('--hub', default='', help='허브 폴더')
@@ -1206,16 +1286,30 @@ def main(argv=None, claude=run_claude, paseo=None):
     a = ap.parse_args(argv)
     try:
         if a.cmd == 'spawn':
-            return spawn(a, extra, claude, paseo)
+            if a.message == '-':
+                a.message = lk_codex.message('-')
+            if a.name and not task_name(a.name):
+                raise Refuse('이름은 task-T<YYYYMMDD>-<NN>-<주제> 꼴이다')
+            with lk_codex.gate(need_hub(a)):
+                return spawn(a, extra, claude, paseo)
         if extra:
             raise Refuse('lk %s 는 -- 뒤 인자를 받지 않는다' % a.cmd)
+        if a.cmd in ('doctor', 'list', 'usage'):
+            return overview(a.cmd, need_hub(a), claude, paseo)
         if a.cmd == 'hub':
             return lk_skills.launch_hub(need_hub(a), a)
-        if a.cmd in ('send', 'status'):
+        if a.cmd == 'send':
+            hub = need_hub(a)
+            a.message = lk_codex.message(a.message)
+            with lk_codex.gate(hub):
+                if sum(r['status'] in ('running', 'ready') for _, r in lk_codex.sessions(hub)) >= max_tasks():
+                    raise Refuse('동시 실행 상한에 도달했다')
+                return lk_codex.command(a, hub)
+        if a.cmd in ('status', 'wait', 'recover'):
             return lk_codex.command(a, need_hub(a))
         if a.cmd == 'skills':
-            if a.action == 'init':
-                lk_skills.init(a.catalog)
+            if a.action in ('init', 'sync'):
+                lk_skills.init(a.catalog, sync=a.action == 'sync')
             else:
                 print(json.dumps(lk_skills.plan(a, need_hub(a), a.management), ensure_ascii=False, indent=2))
             return 0

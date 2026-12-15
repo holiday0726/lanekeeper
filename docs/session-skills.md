@@ -1,6 +1,6 @@
 # 세션별 스킬과 모델 설정
 
-`lk hub --engine codex` 또는 `lk hub`로 허브를 연다. 관리 세션은 기본적으로 허브의 `.claude/skills/hub-sessions/SKILL.md`만 안내받는다. Claude와 Codex 모두 각 세션의 스킬 자동 목록을 생략하고 허용된 경로를 안내받는다. 다른 세션의 설정과 설치된 파일은 그대로 유지된다.
+`lk hub --engine codex` 또는 `lk hub`로 허브를 연다. 관리 세션은 허브의 `.claude/skills/hub-sessions/SKILL.md`를 우선 사용하며 없으면 내장 관리 스킬을 사용한다. Claude와 Codex 모두 각 세션의 스킬 자동 목록을 생략하고 허용된 경로를 안내받는다. 다른 세션의 설정과 설치된 파일은 그대로 유지된다.
 
 ## 그룹 설정
 
@@ -27,9 +27,23 @@ lk skills route --task "장면별 발표자료와 PPSX 제작"
 ```
 
 - 각 세션은 시작 시점의 모델, 추론 강도, 지시문과 경로를 유지한다. 명시적으로 지정한 `--model`, `--effort`를 우선한다.
-- scene-video가 후보나 선행 스킬에 포함된 묶음과 document는 Codex 전용이다. 다른 엔진을 지정하면 시작 전에 거부한다. 개별 scene-video와 officecli도 Codex로 연다. HyperFrames는 독립된 묶음이다.
+- scene-video가 후보나 선행 스킬에 포함된 묶음은 Codex 전용이다. 다른 엔진을 지정하면 시작 전에 거부한다. 개별 scene-video와 officecli도 Codex로 연다. HyperFrames는 독립된 묶음이다.
 - 다른 그룹은 기본 Claude Sonnet과 high를 사용한다. 허용된 엔진을 바꾸면 기존 엔진의 모델 이름은 전달하지 않는다. `allowed_engines`를 생략하면 Claude와 Codex 중에서 고를 수 있다.
 - 작업 스킬은 Claude, Agents, Codex 사용자 폴더와 Claude 사용자 플러그인에서 찾는다. Addy 플러그인과 humanizer는 제외한다. 스킬 경로 안내는 파일 접근 제어와 별개이며 MCP, 프로젝트 규칙, 훅은 기존 설정을 따른다.
+
+## 요청별 선택
+
+한국어 문서 본문은 기본 Codex로 작성한다. `--engine antigravity`를 선택하면 lk가 기존 Paseo 연동으로 첫 요청과 스킬 경로를 보낸다. 이 경로는 전체 접근 권한으로 실행되며 스킬 목록은 지침으로만 전달한다. `--scope`, `--read-only`, `--effort`는 지원하지 않는다. Office 파일은 Codex를 쓴다.
+
+```sh
+lk skills explain --category document --engine antigravity --task "문장 교정"
+lk skills explain --category document --task "구성도가 있는 PPTX"
+lk skills explain --category scene-video --task "입수음 교체"
+lk skills explain --category scene-video --task "발표용 PPSX도 제작"
+lk skills sync --catalog /path/to/skills-hub
+```
+
+그룹 JSON의 `required`는 항상 필요하다. `conditional`은 요청에 지정한 단어가 있으면 필수로 추가한다. 묶음을 직접 지정하면 `--task` 또는 요약이 없을 때 첫 배정문으로 이 조건을 확인한다. `matched`는 조건에 맞은 스킬, `missing`은 누락된 후보를 보여 준다. 필수 스킬과 선행 스킬이 없으면 시작하지 않는다. 카탈로그를 동기화하면 가져온 묶음의 구성은 다시 읽고 개별 그룹 JSON은 유지한다.
 
 ## 직접 실행하는 Codex 작업
 
@@ -48,6 +62,17 @@ lk close task-T20261215-01-scene
 
 ## 자동 선택
 
-`--task`는 카테고리 설명과 요약을 127.0.0.1 포트 8765의 bge-m3-ko 모델에 보내며 1,024차원 응답을 사용한다. 본문은 보내지 않는다. 명령행에 보이는 요약에 민감한 내용을 넣지 않는다. 신뢰도가 낮거나 서버가 응답하지 않으면 명시적으로 카테고리를 지정한다.
+묶음을 지정하지 않으면 `--task`는 카테고리 설명과 요약을 127.0.0.1 포트 8765의 bge-m3-ko 모델에 보내며 1,024차원 응답을 사용한다. 본문은 보내지 않는다. 명령행에 보이는 요약에 민감한 내용을 넣지 않는다. 신뢰도가 낮거나 서버가 응답하지 않으면 명시적으로 카테고리를 지정한다.
 
-NumPy가 있으면 [Graph of Skills](https://github.com/davidliuk/graph-of-skills)의 전이 행렬과 Personalized PageRank로 그룹 내부의 묶음과 선행 관계를 반영한다. 없으면 선언 순서로 처리한다. 결과의 ranking 필드는 각각 gos, declared다. 필수 의존성을 포함해 최대 6개 경로를 전달한다. 미설치 후보를 경고하고, 명시한 개별 스킬이나 필수 선행 스킬이 없으면 거부한다.
+`--cwd`에 storyboard.md와 tools/scene.py 또는 scene.py가 함께 있으면 장면 번호나 효과음 요청에 scene-video를 우선한다.
+
+NumPy가 있으면 [Graph of Skills](https://github.com/davidliuk/graph-of-skills)의 전이 행렬과 Personalized PageRank로 요청에 맞은 스킬에 가중치를 주고 선행 관계를 반영한다. 없으면 선언 순서로 처리한다. 결과의 ranking 필드는 각각 gos, declared다. 필수 의존성을 포함해 최대 6개 경로를 전달한다. 미설치 후보를 경고하고, 명시한 개별 스킬이나 필수 선행 스킬이 없으면 거부한다.
+
+
+## 세션 확인과 종료
+
+- `lk doctor`는 CLI 설치 경로, Codex 로그인, 임베딩 응답과 스킬 누락을 JSON으로 출력한다. `lk list`는 사용 가능한 엔진의 세션을 모아 보여 준다.
+- `lk wait NAME --timeout 300`은 Codex 응답을 기다린다. 종료 코드는 idle 0, 실패 1, 시간 초과 124다. 시간 초과로 작업이 중지되지는 않는다.
+- `lk recover NAME`은 실행 프로세스가 사라진 세션을 error로 바꾼다. 다시 보낼 때는 `lk send`, 닫을 때는 `lk close`를 사용한다.
+- `lk verify NAME`은 그 세션의 명령과 작업 폴더를 사용한다. 이름이 같으면 `lk verify T-20261215-01 --session ID`로 구분한다. 작업 번호만 지정하면 쓰기 가능한 마지막 세션을 우선한다.
+- `lk usage`는 종료 기록의 세션별 스킬, 토큰 사용량, 검증 여부를 보여 준다. 수집하지 못한 값은 null이다.
