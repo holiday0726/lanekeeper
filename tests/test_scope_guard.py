@@ -178,3 +178,24 @@ def test_hook_reads_session_record(tmp_path):
     assert run_hook(hub, inp(repo / 'docs' / 'a.md', '')).returncode == 0
     r = run_hook(hub, inp(repo / 'src' / 'a.py', 'eeee0000-1111'))
     assert r.returncode == 2 and '읽기 전용' in r.stderr, r
+
+
+def test_find_session_skips_undecodable_file(tmp_path):
+    """손으로 고쳐 UTF-8 이 아닌 기록(cp949 저장 등)이 있어도 훅이 죽지 않는다(리뷰 1)."""
+    hub = tmp_path / 'hub'
+    write_record(hub, 'T-20261215-02', [{'name': 'task-T20261215-02-x', 'id': 'abcd1234', 'read_only': True}])
+    (hub / '.lanekeeper' / 'tasks' / 'T-20261215-01.json').write_bytes('{"메모": "abcd1234"}'.encode('cp949'))
+    assert find_session(str(hub), SID)['name'] == 'task-T20261215-02-x'
+    r = run_hook(hub, dict(B('echo x > /tmp/zz', str(tmp_path)), session_id='11112222-0000'))
+    assert r.returncode == 0 and not r.stderr, r
+
+
+def test_git_clone_option_values_are_not_the_folder():
+    """git clone -b main URL 은 지금 폴더 아래에 만든다. -b 값을 위치 인자로 세지 않는다(리뷰 4)."""
+    from lane_guard import bash_targets
+    assert bash_targets('git clone -b main https://x/y.git') == [('.', '', False)]
+    assert bash_targets('git clone --depth 1 -b main https://x/y.git out') == [('out', '', False)]
+    assert bash_targets('git init -b main new') == [('new', '', False)]
+    ok = lambda cmd: not check(B(cmd, WEB), HUBN, nt=True, roster={}, lanes=NO_LANES, session=SCOPED)  # noqa: E731
+    assert ok('cd src && git clone -b main https://x/y.git')
+    assert not ok('git clone -b main https://x/y.git docs/y')
