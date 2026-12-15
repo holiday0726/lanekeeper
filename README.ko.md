@@ -156,7 +156,7 @@ claude plugin install addy-skills --marketplace holiday0726/Addy-skills
 
 ## chan-humanizer (선택)
 
-허브 규칙 틀 `CLAUDE.md` 는 결정 문구와 `STATUS.md` 를 쓸 때 [chan-humanizer](https://github.com/holiday0726/chan-humanizer) 플러그인의 `chan-humanizer:chan-humanizer` 스킬을 씁니다. 이 자리의 스킬은 0.5.1 까지 lanekeeper 의 `humanizer`, 0.9.1 까지 `addy-skills:humanizer` 였습니다. chan-humanizer 는 blader/humanizer 를 바탕으로 한국어 번역체 규칙을 더한 스킬입니다. 설치하지 않으면 허브가 이 스킬 없이 씁니다.
+허브 규칙 틀 `CLAUDE.md` 는 결정 문구와 `STATUS.md` 를 쓸 때 [chan-humanizer](https://github.com/holiday0726/chan-humanizer) 플러그인의 `chan-humanizer:chan-humanizer` 스킬을 씁니다. 이 자리의 스킬은 0.5.1 까지 lanekeeper 의 `humanizer`, 0.9.1 까지 Addy-skills 의 `humanizer` 였습니다. chan-humanizer 는 blader/humanizer 를 바탕으로 한국어 번역체 규칙을 더한 스킬입니다. 설치하지 않으면 허브가 이 스킬 없이 씁니다.
 
 ```sh
 claude plugin install chan-humanizer --marketplace holiday0726/chan-humanizer

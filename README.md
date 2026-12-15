@@ -160,7 +160,7 @@ claude plugin install addy-skills --marketplace holiday0726/Addy-skills
 
 ## chan-humanizer (optional)
 
-The hub template `CLAUDE.md` uses the `chan-humanizer:chan-humanizer` skill from the [chan-humanizer](https://github.com/holiday0726/chan-humanizer) plugin when it writes decisions and `STATUS.md`. That skill was `humanizer` in lanekeeper until 0.5.1 and `addy-skills:humanizer` until 0.9.1. chan-humanizer builds on blader/humanizer and adds rules for Korean translationese. Without the plugin the hub writes without it.
+The hub template `CLAUDE.md` uses the `chan-humanizer:chan-humanizer` skill from the [chan-humanizer](https://github.com/holiday0726/chan-humanizer) plugin when it writes decisions and `STATUS.md`. That skill was `humanizer` in lanekeeper until 0.5.1 and `humanizer` in Addy-skills until 0.9.1. chan-humanizer builds on blader/humanizer and adds rules for Korean translationese. Without the plugin the hub writes without it.
 
 ```sh
 claude plugin install chan-humanizer --marketplace holiday0726/chan-humanizer
