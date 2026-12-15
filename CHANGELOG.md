@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.10.0 (2026-12-15)
+
+Assignments get a fixed five-field form, a task session can be held to the paths it was started with, and `lk verify` runs a task's check commands where the session worked.
+
+The hub templates (`CLAUDE.md`, `COORDINATION.md`) and both settings examples change. Call `/lanekeeper:update` in the hub session to bring them in ([Updating](https://github.com/holiday0726/lanekeeper/blob/main/README.md#updating), [한국어](https://github.com/holiday0726/lanekeeper/blob/main/README.ko.md#업데이트)). The new permission line `Bash(lk verify *)` is nested under `permissions.allow`, so the update only shows it; add it by hand to `.claude/settings.json` and `supervisor.settings.json`. The dashboard does not change.
+
+### Added
+
+- `lk spawn --scope <path>` (repeatable) and `--read-only` save a write limit in that session's entry of the T record, in the hub copy and the repository copy. A relative `--scope` is taken from `--cwd`; the two together are refused, and so is either one with `--resident`. The lane write guard hook finds the entry by the hook input's `session_id` (the entry's `id` is the 8-character short id `claude --bg` prints, which is the start of the `sessionId`) in the hub copy only, which workers cannot write. With `--scope`, a write that passed the lane rules must also be inside one of the paths; a target under `<repo>/.claude/worktrees/<name>/` is also compared as the same path under `<repo>`, and a git write passes when the repository it runs in holds a scope path, so the session can still commit and push (`git clone` and `git init` are checked against the folder they create). With `--read-only` every write the hook sees is blocked, `/tmp` included. Entries without these keys, sessions without an entry, Paseo entries and entries with an empty id are checked as before. Codex and Antigravity sessions run without lanekeeper hooks, so `lk spawn` warns and only records the limit.
+- `lk verify <T>` runs the T record's `--verify` commands through the shell in the folder the session worked in, found from its transcript as `lk close` finds it (a Paseo session uses its start folder; a session already removed from `claude agents` is found by its short id in the transcript file names). Each command adds `{"task", "cmd", "exit", "head", "at"}` to `lanekeeper/verify.jsonl` under that folder's git dir. `--session` picks one when the record has several; the default is the last. It exits 1 when a command fails.
+- `closed.jsonl` lines get `verified` and `verify_note`. `verified` is true when, for every check command, the last `lk verify` for that T exited 0 on the commit being closed. Otherwise `lk close` prints a warning and still closes.
+- `README.md` and `README.ko.md`: a Write scope section, the new options and command, and a limit of three hooks for lanekeeper (two now, SessionStart and PreToolUse).
+
+### Changed
+
+- `templates/hub/COORDINATION.md` section 5: the assignment opens with two fixed sentences ("SCOPE 를 벗어나지 마라." and "막혔으면 막혔다고 말하고, 끝났다고 보고하지 마라.") and has five fixed fields, `TASK` (with `사용자 원문` and `허브 해석` as two lines inside it), `DELIVERABLE`, `SCOPE`, `VERIFY` and `STOP WHEN`. No field is left empty. The report gets a `[질문]` line for questions only a person can answer; the hub does not answer it and puts it in `decisions.json` as `open`, and the lane stops that branch until the answer comes.
+- `templates/hub/CLAUDE.md`: names the fixed form, maps `--verify` to the `VERIFY` field and `--scope` and `--read-only` to `SCOPE`, has the hub run `lk verify <T>` on a report before `lk close`, notes `verified` in `closed.jsonl`, and routes `[질문]` to `decisions.json`.
+- `examples/hub.settings.json`, `examples/supervisor.settings.json`: allow `Bash(lk verify *)`.
+
 ## 0.9.1 (2026-11-30)
 
 `lk spawn` no longer counts finished Paseo sessions (`idle` or `closed`) toward the task cap or duplicate check, matching how `claude agents --json` leaves out `done`.
