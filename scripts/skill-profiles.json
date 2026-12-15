@@ -1,0 +1,23 @@
+{
+  "keywords": {
+    "scene-video": ["스토리보드", "장면별", "슬라이드 쇼", "ppsx", "영상이랑 발표자료", "디지털 트윈 소개 영상"],
+    "hyperframes": ["hyperframes", "html 영상", "모션그래픽"],
+    "document": ["엑셀", "워드", "제안서", "자연스럽게", "문체", "문서 작성"],
+    "web-design": ["웹사이트", "홈페이지", "랜딩페이지", "claude design"],
+    "development": ["코드 구조", "기능 구현", "버그 수정"],
+    "visualization": ["아키텍처", "구조도", "다이어그램"]
+  },
+  "management": ["hub-sessions"],
+  "categories": {
+    "scene-video": {"description":"스토리보드 기반 장면별 3D 영상, MP4, 장면별 발표자료 및 PPSX 슬라이드 쇼", "skills":["scene-video","officecli"]},
+    "hyperframes": {"description":"HTML 모션그래픽 및 HyperFrames 영상 렌더, 자막과 음원 제작", "skills":["hyperframes","hyperframes-cli","hyperframes-registry","media-use"]},
+    "document": {"description":"문서 작성, 보고서와 제안서, 워드 엑셀 PPTX 및 자연스러운 문장 다듬기", "skills":["chan-humanizer","officecli"]},
+    "web-design": {"description":"웹사이트 제작, 홈페이지 및 랜딩페이지 디자인, Claude Design 시안 구현", "skills":["hallmark","design-taste-frontend","frontend-design"]},
+    "development": {"description":"코드 분석, 저장소 구조 이해, 기능 개발, 버그 수정 및 커밋 작성", "skills":["codebase-memory","git-message"]},
+    "visualization": {"description":"기술 다이어그램, 시스템 구성도와 아키텍처 시각화", "skills":["archify","anatomy"]},
+    "agent-team": {"description":"에이전트 자문, 공동 검토와 세션 인계", "skills":["paseo-advisor","paseo-committee","paseo-handoff"]}
+  },
+  "requires": {"paseo-advisor":["paseo"],"paseo-committee":["paseo"],"paseo-handoff":["paseo"]},
+  "deny": ["humanizer", "addy-skills:humanizer"],
+  "embedding": {"port":8765,"model":"bge-m3-ko","dimension":1024,"threshold":0.5,"margin":0.025}
+}

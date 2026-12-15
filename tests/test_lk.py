@@ -1400,3 +1400,144 @@ def test_spawn_scope_without_session_id_warns(hub, repo, capsys):
     assert spawn(quiet, '--hub', str(hub), '--cwd', str(repo), '--name', SNAME, '--scope', 'src') == 0
     cap = capsys.readouterr()
     assert '경고' in cap.err and 'id' in cap.err and '쓰기 범위' not in cap.out
+
+
+@pytest.fixture
+def skill_home(tmp_path, monkeypatch, hub):
+    import lk_skills as sk
+    home = tmp_path / 'personal'
+    monkeypatch.setenv('HOME', str(home))
+    monkeypatch.setenv('USERPROFILE', str(home))
+    monkeypatch.delenv('LANEKEEPER_ROUTED_HUB', raising=False)
+    for key in ['scene-video', 'officecli', 'hyperframes', 'hub-web-design', 'paseo',
+                'paseo-advisor', 'chan-humanizer', 'humanizer', 'hub-sessions']:
+        base = hub if key == 'hub-sessions' else home
+        folder = base / '.claude' / 'skills' / key
+        folder.mkdir(parents=True)
+        (folder / 'SKILL.md').write_text('PRIVATE INSTRUCTIONS ' + key, encoding='utf-8')
+    sk.init(None)
+    return sk
+
+
+def test_hub_management_only(skill_home, hub, monkeypatch):
+    calls = []
+    def launch(args, cwd, env):
+        calls.append((args, cwd, env['LANEKEEPER_ROUTED_HUB']))
+        return 0
+    monkeypatch.setattr(subprocess, 'call', launch)
+    assert lk.main(['hub', '--hub', str(hub)]) == 0
+    args, cwd, routed = calls[0]
+    assert cwd == str(hub) and routed == '1'
+    assert '--disable-slash-commands' in args
+    assert 'hub-sessions' in args[-1] and 'officecli' not in args[-1]
+    assert 'PRIVATE INSTRUCTIONS' not in args[-1]
+
+
+def test_session_profiles_are_independent(skill_home, hub, repo):
+    c = Claude()
+    for i, category in enumerate(['scene-video', 'hyperframes'], 1):
+        assert spawn(c, '--name', 'task-T20261114-0%d-test' % i, '--cwd', str(repo), '--hub', str(hub),
+                     '--category', category, '--read-only') == 0
+        rec = json.loads((hub / '.lanekeeper/tasks' / ('T-20261114-0%d.json' % i)).read_text(encoding='utf-8'))
+        row = rec['sessions'][0]
+        assert row['read_only'] and row['skill_profile']['category'] == category
+        assert '--disable-slash-commands' in row['args']
+        assert 'PRIVATE INSTRUCTIONS' not in str(row)
+    scene, html = [cmd[-1] for cmd in c.did('--bg')]
+    assert 'officecli' in scene and 'scene-video' in scene and 'hyperframes' not in scene
+    assert 'hyperframes' in html and 'scene-video' not in html and 'officecli' not in html
+    assert 'hub-sessions' not in scene + html
+
+
+def test_single_skill_and_prerequisite(skill_home, hub, repo):
+    c = Claude()
+    for i, name in enumerate(['scene-video', 'paseo-advisor'], 1):
+        assert spawn(c, '--name', 'task-T20261114-0%d-test' % i, '--cwd', str(repo), '--hub', str(hub),
+                     '--skill', name) == 0
+    scene, advisor = [cmd[-1] for cmd in c.did('--bg')]
+    assert 'scene-video' in scene and 'officecli' not in scene
+    assert advisor.index('"paseo"') < advisor.index('"paseo-advisor"')
+
+
+@pytest.mark.parametrize('flags', [
+    ['--skill', 'humanizer'], ['--skill', 'hub-sessions'], ['--skill', 'does-not-exist'],
+    ['--category', 'missing'], ['--category', 'document', '--engine', 'codex'],
+    ['--category', 'document', '--', '--plugin-dir', '/other'], []
+])
+def test_no_silent_fallback_to_global_skills(skill_home, hub, repo, flags, monkeypatch):
+    monkeypatch.setenv('LANEKEEPER_ROUTED_HUB', '1')
+    c = Claude()
+    assert spawn(c, '--name', 'task-T20261114-01-a', '--cwd', str(repo), '--hub', str(hub), *flags) != 0
+    assert not c.did('--bg')
+
+
+def test_local_classification_keeps_query_private(skill_home, hub, repo, monkeypatch):
+    def vectors(options, texts):
+        return [[1., 0.]] + [[1., 0.] if 'PPSX' in t else [0., 1.] for t in texts[1:]]
+    monkeypatch.setattr(skill_home, 'embed', vectors)
+    c = Claude()
+    assert spawn(c, '--name', 'task-T20261114-01-a', '--cwd', str(repo), '--hub', str(hub),
+                 '--task', 'PRIVATE BRIEF') == 0
+    assert 'scene-video' in c.did('--bg')[0][-1]
+    assert 'PRIVATE BRIEF' not in (hub / '.lanekeeper/tasks/T-20261114-01.json').read_text(encoding='utf-8')
+
+
+def test_ambiguous_or_unavailable_model(skill_home, hub, repo, monkeypatch):
+    c = Claude()
+    def offline(*args):
+        raise ConnectionRefusedError()
+    for fn in [offline, lambda opt, texts: [[1., 0.]] * len(texts)]:
+        monkeypatch.setattr(skill_home, 'embed', fn)
+        assert spawn(c, '--name', 'task-T20261114-01-a', '--cwd', str(repo), '--hub', str(hub),
+                     '--task', 'unknown') != 0
+    assert not c.did('--bg')
+
+
+def test_mixed_video_engines_refused(skill_home, hub, repo):
+    c = Claude()
+    assert spawn(c, '--name', 'task-T20261114-01-a', '--cwd', str(repo), '--hub', str(hub),
+                 '--skill', 'scene-video', '--skill', 'hyperframes') != 0
+    assert not c.did('--bg')
+
+
+def test_catalog_import_and_caps(skill_home, tmp_path, hub, monkeypatch):
+    from types import SimpleNamespace
+    sk = skill_home
+    folder = tmp_path / 'bundles/hub-media'
+    folder.mkdir(parents=True)
+    (folder / 'SKILL.md').write_text('# 미디어\n기본 후보 — officecli scene-video\n선택 후보 — 없음', encoding='utf-8')
+    (tmp_path / 'routes.json').write_text('{"@media":["slides"]}')
+    (tmp_path / 'dependencies.json').write_text('{}')
+    with pytest.raises(FileExistsError):
+        sk.init(tmp_path)
+    sk.location().unlink()
+    sk.init(tmp_path)
+    args = SimpleNamespace(category='@media', skill=[], task=None)
+    result = sk.plan(args, hub)
+    assert set(result['skills']) == {'hub-media', 'officecli', 'scene-video'}
+    assert 'hyperframes' not in sk.prompt(result)
+    monkeypatch.setattr(sk, 'graph_order', lambda *a: (_ for _ in ()).throw(ImportError()))
+    assert sk.plan(args, hub)['ranking'] == 'declared'
+
+
+def test_embedding_never_follows_redirects(skill_home, monkeypatch):
+    class MockHTTP:
+        def __init__(self, host, port, timeout):
+            assert host == '127.0.0.1' and port == 8765
+        def request(self, method, path, data, headers):
+            assert method == 'POST' and path == '/v1/embeddings'
+            assert json.loads(data)['input'] == ['hello']
+        def getresponse(self):
+            return self
+        def close(self):
+            pass
+        def read(self, limit):
+            return b'{"data":[{"index":0,"embedding":[1,2]}]}'
+        status = 302
+    monkeypatch.setattr(skill_home.http.client, 'HTTPConnection', MockHTTP)
+    options = {'port': 8765, 'model': 'test', 'dimension': 1024}
+    with pytest.raises(ValueError, match='302'):
+        skill_home.embed(options, ['hello'])
+    MockHTTP.status = 200
+    with pytest.raises(ValueError, match='차원'):
+        skill_home.embed(options, ['hello'])

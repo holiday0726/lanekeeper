@@ -16,6 +16,12 @@ A plugin that makes one Claude Code session the hub. The hub splits work across 
 
 The dashboard is in Korean, so its screenshots have Korean labels.
 
+## Session-specific skills
+
+Run `lk skills init` once, then `lk hub` to start Claude with management instructions only. Use `lk spawn --category scene-video`, `--skill officecli` or `--task "short summary"` alongside the usual task name and working directory. Preview with `lk skills route --category scene-video`. Use `lk skills init --catalog /path/to/skills-hub` for a trusted optional catalog.
+
+Claude disables native skill discovery for that session and receives a list of selected instruction paths. This limits context, not filesystem access. Automatic classification requires a loopback embedding service. Explicit selection works offline. Paseo engines retain their usual workflow outside this mode. [Configuration and examples in Korean](docs/session-skills.md).
+
 ## What is in it
 
 | Part | Where | What it does |
