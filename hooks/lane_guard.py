@@ -28,6 +28,19 @@ lanes.json 이 없을 때 깨진 agents.json 은 원문에 "lanes": 가 보일 �
 - 설정 lane_message_hub_only 를 켜면 허브가 아닌 세션의 SendMessage 는 허브(agents.json 에서 lane 이 HUB 인 이름, 대소문자
   무시)와 main 에게만 간다. 받는 이름도 대소문자를 가리지 않는다. uds: 주소는 누구인지 알 수 없어 그대로 둔다(허브 메시지에
   답할 때 쓰는 주소다).
+
+쓰기 범위(lk spawn --scope, --read-only): 레인 규칙을 지난 쓰기를 한 번 더 본다. 훅 입력의 session_id(sessionId 전체)로
+<허브>/.lanekeeper/tasks/*.json 의 sessions[] 에서 그 세션 항목을 찾는다. 항목의 id 는 claude --bg 가 찍은 sessionId 앞
+8자리다. 허브 쪽 기록만 본다(허브 폴더는 워커가 못 쓰고, 저장소 쪽 사본은 워커의 .git 안이다). Paseo 항목(engine 있음)과
+id 가 빈 항목은 맞추지 않는다. 같은 id 가 여럿이면 spawned_at 이 늦은 것이다.
+- read_only 가 true 면 위 판정이 찾은 쓰기 대상을 모두 막는다(/tmp 같은 임시 폴더도). /dev/ 와 앞부분을 모르는 대상($X/...)은
+  레인 판정처럼 지나간다.
+- scope 가 있으면 대상이 그 경로 중 하나이거나 그 아래여야 한다. 대상이 <저장소>/.claude/worktrees/<이름>/X 면 <저장소>/X
+  로도 본다(저장소 기준 범위가 세션이 옮겨 간 worktree 에도 맞게). git 쓰기의 대상은 저장소 전체라 위로 .git 이 있는 폴더를
+  찾아, 그 저장소가 범위를 품거나 범위 안이면 지나간다(범위가 하위 폴더여도 커밋과 push 를 하게). git clone, init 은 새
+  폴더에 쓰니 그 폴더를 범위와 견준다.
+- 기록이 없거나, 읽지 못하거나, 범위와 read_only 가 없는 세션은 예전과 같다. /clear 로 sessionId 가 바뀐 세션도 기록을 못 찾아
+  예전과 같다.
 """
 import fnmatch
 import json
@@ -53,6 +66,8 @@ SEP_CHARS = set(';&|()\n')
 HEREDOC = re.compile(r"<<-?[ \t]*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1([^\n]*)\n(?:.*?\n)?[ \t]*\2[ \t]*(?=\n|$)", re.S)
 WILD = re.compile(r'[*?]')     # lanes.json 경로의 와일드카드
 UNKNOWN = re.compile(r'[$`]')   # 셸이 풀어야 아는 부분(변수, 명령 치환)
+WORKTREE = re.compile(r'/\.claude/worktrees/[^/]+(?=/|$)')   # norm() 을 거친 경로의 <저장소>/.claude/worktrees/<이름>
+TASKS = ('.lanekeeper', 'tasks')   # lk spawn 기록 자리(허브 폴더 아래)
 
 
 def read_json(path):
@@ -302,6 +317,14 @@ def git_target(args):
     return join(c, where) if where else c or '.'
 
 
+def git_sub(args):
+    """git 다음 인자들의 하위 명령(앞 옵션과 그 값은 건너뜀). 없으면 ''."""
+    i = 0
+    while i < len(args) and args[i].startswith('-'):
+        i += 2 if args[i] in GIT_OPT_ARG else 1
+    return args[i] if i < len(args) else ''
+
+
 def strip_wrappers(args):
     """FOO=1 cmd, sudo -u x cmd, timeout 30 cmd, nice -n 5 cmd 에서 cmd 부터."""
     while args:
@@ -384,8 +407,16 @@ def split_ops(t):
     return out
 
 
-def bash_targets(cmd):
-    """명령 문자열의 쓰기 대상 [(경로, 그때까지 cd 한 폴더 또는 '', 지우기인지)]. 따옴표가 깨져 못 읽으면 []."""
+def bash_targets(cmd, names=False):
+    """명령 문자열의 쓰기 대상 [(경로, 그때까지 cd 한 폴더 또는 '', 지우기인지)]. 따옴표가 깨져 못 읽으면 [].
+
+    names 면 끝에 명령 이름(리다이렉트는 '>')을 붙인 네 칸이다. 쓰기 범위 판정이 git 대상을 가른다.
+    """
+    out = bash_named_targets(cmd)
+    return out if names else [t[:3] for t in out]
+
+
+def bash_named_targets(cmd):
     try:
         cmd = HEREDOC.sub(lambda m: '<< ' + m.group(2) + m.group(3), cmd)
         lex = shlex.shlex(cmd, posix=True, punctuation_chars=';&|()<>\n')
@@ -408,7 +439,7 @@ def bash_targets(cmd):
                     args.pop()                        # 2>/dev/null 의 2 는 fd 다. shlex 가 2 와 > 로 나눈다
                 nxt = next(it, '')
                 if nxt and not nxt.isdigit() and nxt != '-':
-                    out.append((nxt, base, False))
+                    out.append((nxt, base, False, '>'))
             elif w in ('<', '<<', '<<<', '<>', '<&'):
                 next(it, '')
             else:
@@ -423,7 +454,9 @@ def bash_targets(cmd):
             elif name in ('cd', 'pushd') and len(dest) == 1:
                 base = join(base, dest[0])
             else:
-                out += [(p, base, d) for p, d in command_targets(name, rest)]
+                # git clone, init 은 저장소가 아니라 새 폴더에 쓴다. 쓰기 범위 판정이 저장소 전체로 보지 않게 이름을 가른다
+                kind = 'git ' + git_sub(rest) if name == 'git' and git_sub(rest) in ('clone', 'init') else name
+                out += [(p, base, d, kind) for p, d in command_targets(name, rest)]
         if t == '(':
             stack.append(base)                        # 괄호(서브셸) 안 cd 는 괄호 밖으로 잇지 않는다
         elif t == ')' and stack:
@@ -431,21 +464,115 @@ def bash_targets(cmd):
     return out
 
 
-def targets(inp):
+def targets(inp, names=False):
+    """[(경로, cd 한 폴더, 지우기인지)]. names 면 끝에 명령 이름(Edit 류는 도구 이름)을 붙인다."""
     ti = inp.get('tool_input') or {}
     tool = inp.get('tool_name') or ''
     if tool in WRITE_TOOLS:
         f = ti.get('file_path') or ti.get('notebook_path')
-        return [(f, '', False)] if f else []
+        return [(f, '', False, tool)[:4 if names else 3]] if f else []
     if tool == 'Bash':
-        return bash_targets(ti.get('command') or '')
+        return bash_targets(ti.get('command') or '', names)
     return []
 
 
-def check(inp, hub, project='', nt=NT, roster=None, message_hub_only=False, lanes=None):
+def find_session(hub, sid):
+    """lk spawn 기록(<허브>/.lanekeeper/tasks/*.json)의 sessions[] 에서 이 세션 항목. 없거나 읽지 못하면 None.
+
+    sid 는 훅 입력의 session_id(sessionId 전체)다. 항목의 id 는 claude --bg 출력의 앞 8자리라 앞자리로 맞춘다. 훅은 모든 세션의
+    도구 호출마다 도니, 파일마다 원문에 앞 8자리가 있을 때만 JSON 으로 읽는다.
+    """
+    sid = str(sid or '')
+    if not hub or len(sid) < 8:
+        return None
+    folder = os.path.join(native(hub), *TASKS)
+    try:
+        names = os.listdir(folder)
+    except OSError:
+        return None
+    best = None
+    for n in names:
+        if not n.endswith('.json'):
+            continue
+        try:
+            with open(os.path.join(folder, n), encoding='utf-8-sig') as f:
+                text = f.read()
+        except OSError:
+            continue
+        if sid[:8] not in text:
+            continue
+        try:
+            d = json.loads(text)
+        except ValueError:
+            continue
+        sessions = d.get('sessions') if isinstance(d, dict) else None
+        for s in sessions if isinstance(sessions, list) else []:
+            if not isinstance(s, dict) or s.get('engine') or not isinstance(s.get('id'), str):
+                continue                                  # Paseo 세션에는 훅이 돌지 않는다
+            i = s['id']
+            if i and (i == sid or len(i) == 8 and sid[:8] == i) and (
+                    best is None or str(s.get('spawned_at') or '') >= str(best.get('spawned_at') or '')):
+                best = s
+    return best
+
+
+def worktree_forms(path):
+    """path 와, 그 안의 <저장소>/.claude/worktrees/<이름> 을 <저장소> 로 접은 꼴들."""
+    return [path] + [path[:m.start()] + path[m.end():] or '/' for m in WORKTREE.finditer(path)]
+
+
+def repo_top(path):
+    """path 나 그 위에서 .git(폴더나 worktree 의 파일)이 있는 폴더. 없으면 None. git 을 부르지 않는다."""
+    d = path.rstrip('/')
+    while d:
+        if os.path.exists(d + '/.git'):
+            return d
+        up = posixpath.dirname(d)
+        if up == d:
+            return None
+        d = up.rstrip('/')
+    return None
+
+
+def scope_check(ts, session, nt, cwd):
+    """쓰기 범위(lk spawn --scope, --read-only)로 막을 이유, 아니면 None. ts 는 targets(names=True) 값이다."""
+    if not isinstance(session, dict):
+        return None
+    scope = session.get('scope')
+    scope = [p for p in scope if isinstance(p, str) and p.strip()] if isinstance(scope, list) else []
+    ro = session.get('read_only') is True
+    if not ro and not scope:
+        return None
+    roots = [norm(p, nt) for p in scope]
+    for f, base, _, name in ts:
+        if not f or f.startswith('/dev/'):
+            continue
+        full = join(base, f)
+        known = fixed_part(full)
+        if known is None:
+            continue                                  # 레인 판정처럼 어디인지 모르는 대상은 지나간다
+        if ro:
+            return ('이 세션은 읽기 전용으로 띄웠다(lk spawn --read-only). 파일을 쓰지 않는다: %s. 고칠 것은 보고에 적어 '
+                    '허브에 보낸다.' % f)
+        path = norm(known, nt, cwd)
+        if known != full and any(holds(path, r) for r in roots):
+            continue                                  # 풀지 못한 부분 아래에 범위가 있을 수 있다
+        if name == 'git':                             # 저장소 전체가 대상이다. 범위를 품은 저장소면 된다
+            forms = worktree_forms(repo_top(path) or path)
+            if any(holds(v, r) or under_root(v, r) for v in forms for r in roots):
+                continue
+        elif any(under_root(v, r) for v in worktree_forms(path) for r in roots):
+            continue
+        return ('%s 는 이 세션의 쓰기 범위 밖이다(lk spawn --scope: %s). 범위 밖을 고쳐야 하면 쓰지 말고 허브에 보고한다.'
+                % (f, ', '.join(scope)))
+    return None
+
+
+def check(inp, hub, project='', nt=NT, roster=None, message_hub_only=False, lanes=None, session=None):
     """막을 이유 문자열, 아니면 None. project 는 CLAUDE_PROJECT_DIR(없으면 입력의 cwd).
 
     roster 와 lanes 는 시험용이다. lanes 는 read_lanes() 꼴 (lanes, 파일, 이유)이고, 없고 roster 가 있으면 roster 의 "lanes" 를 쓴다.
+    session 도 시험용이다. lk spawn 기록의 세션 항목이고({} 는 기록 없음), 없으면 입력의 session_id 로 허브 기록에서 찾는다.
     """
     if not hub:
         return None
@@ -463,7 +590,8 @@ def check(inp, hub, project='', nt=NT, roster=None, message_hub_only=False, lane
             return '이 설정에서 워커는 허브(%s)에게만 메시지를 보낸다. 다른 세션에 전할 것은 허브에 보고해라.' % (
                 ', '.join(sorted(names)) or 'agents.json 에서 lane 이 HUB 인 세션')
         return None
-    for f, base, dele in targets(inp):
+    ts = targets(inp, names=True)
+    for f, base, dele, _ in ts:
         if not f or f.startswith('/dev/'):
             continue
         known = fixed_part(join(base, f))
@@ -482,7 +610,11 @@ def check(inp, hub, project='', nt=NT, roster=None, message_hub_only=False, lane
         under = dele and known == join(base, f) and next(((r, n) for r, n in roots if n != mine and holds(path, r)), None)
         if under:
             return '%s 아래에 레인 %s 경로(%s)가 있다. 지울 일은 SendMessage 로 허브에 요청해라.' % (f, under[1], under[0])
-    return None
+    if not ts:
+        return None                                   # 쓰기가 없으면 기록을 찾지 않는다
+    if session is None:
+        session = find_session(hub, inp.get('session_id'))
+    return scope_check(ts, session, nt, cwd)
 
 
 def main():

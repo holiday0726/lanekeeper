@@ -2,8 +2,10 @@
 """lk: 작업 세션을 띄우고 닫는다. 허브와 슈퍼바이저가 claude --bg, claude rm 대신 쓴다(설정 예시가 그 둘을 deny 한다).
 
   lk spawn --name task-T<YYYYMMDD>-<NN>-<주제> --cwd <저장소> [--engine claude|codex|antigravity] [--model <id>]
-           [--effort high] [--verify "<명령>"]... [--hub <허브>] [-- <claude 나 paseo run 인자>...]
+           [--effort high] [--verify "<명령>"]... [--scope <경로>]... [--read-only] [--hub <허브>]
+           [-- <claude 나 paseo run 인자>...]
   lk spawn --resident <agents.json resident 이름> [--cwd <폴더>] [--effort high] [--hub <허브>] [-- <claude 인자>...]
+  lk verify <T-YYYYMMDD-NN 또는 작업 세션 이름> [--session <이름 또는 id>] [--hub <허브>]
   lk close <이름 또는 id> [--hub <허브>]
 
 플러그인 bin/lk 가 이 파일을 부른다. 플러그인이 켜져 있으면 bin/ 이 Bash 도구 PATH 에 있다.
@@ -29,10 +31,17 @@ hasFinishedStatus). running, initializing, error 와 status 가 없거나 모르
 
 spawn 기록: <허브>/.lanekeeper/tasks/<T>.json 과 <저장소 git 공통 폴더>/lanekeeper/tasks/<T>.json 에 같은 내용을 쓴다.
   {"task": "T-YYYYMMDD-NN", "verify": ["명령", ...], "sessions": [{"name", "id", "cwd", "spawned_at", "by", "args",
-   "git_at_spawn": {"head", "dirty": [git status --porcelain 줄]} 또는 null}], "updated_at": ISO}
-  --verify 없이 같은 T 로 또 띄우면 앞의 verify 를 둔다. 다음 판의 lk verify 는 워커 worktree 에서
-  git rev-parse --git-common-dir 로 이 파일을 찾고, 결과를 git rev-parse --git-dir 아래 lanekeeper/verify.jsonl 에 한 줄씩
-  {"task", "cmd", "exit", "head", ...} 로 남긴다. 작업 트리 밖이라 "변경 없음" 검사에 걸리지 않는다.
+   "git_at_spawn": {"head", "dirty": [git status --porcelain 줄]} 또는 null, "scope": [절대 경로], "read_only": true}],
+   "updated_at": ISO}
+  --verify 없이 같은 T 로 또 띄우면 앞의 verify 를 둔다. scope 와 read_only 는 준 세션 항목에만 있다(한 T 의 다른 세션에
+  옮지 않는다). 상대 --scope 는 --cwd 기준 절대 경로로 둔다. 둘을 함께 주면 거부한다.
+쓰기 범위: hooks/lane_guard.py 가 훅 입력의 session_id 로 허브 쪽 기록에서 이 항목을 찾아 범위 밖 쓰기나(scope) 모든
+  쓰기를(read_only) 막는다. 항목의 id 는 claude --bg 출력의 짧은 id 로 sessionId 앞 8자리다. Paseo 엔진(codex,
+  antigravity)에는 lanekeeper 훅이 돌지 않아 경고하고 기록에만 남긴다.
+verify: T 기록의 verify 명령을 세션이 일한 폴더(lk close 와 같게 transcript 의 session_places 로 찾음. Paseo 세션은 띄운
+  폴더)에서 셸로 돌리고, 그 폴더의 git rev-parse --git-dir 아래 lanekeeper/verify.jsonl 에 명령마다 한 줄
+  {"task", "cmd", "exit", "head", "at"} 를 남긴다. 작업 트리 밖이라 "변경 없음" 검사에 걸리지 않는다. 기록에 세션이 여럿이면
+  마지막 것(--session 으로 고름). claude agents 에 없는 세션은 짧은 id 로 transcript 파일을 찾는다. 하나라도 실패면 1.
 close: claude agents --json 의 cwd 는 믿을 수 없어(떠 있는 세션은 옮겨 간 worktree 일 때도 있고, 멈춘 세션은 띄운 폴더다)
   세션이 일한 곳은 그 transcript 에서 찾는다(session_places).
   - 옮겨 간 worktree(worktree-state, relocated, EnterWorktree 결과) 하나하나: 커밋하지 않은 변경(무시되지 않은 새 파일 포함,
@@ -46,6 +55,8 @@ close: claude agents --json 의 cwd 는 믿을 수 없어(떠 있는 세션은 �
   기록이 먼저다. rm 이 0 을 돌려줘도 claude agents --json --all 에 행이 남으면 실패로 알린다.
   기록은 <허브>/.lanekeeper/closed.jsonl 에 세션마다 한 줄(같은 sessionId 는 다시 쓰지 않음). branch, head, git, verify.runs 는
   세션이 마지막에 일한 곳(workdir) 기준이고, places 에 본 곳마다 {path, branch, head, git} 를 둔다.
+  verified 는 검증 명령마다 이 T 의 마지막 lk verify 가 0 으로 끝났고 그 head 가 닫는 커밋과 같은지다. 아니면 막지 않고
+  경고만 내고 verified false, 이유는 verify_note 에 둔다(Paseo 세션도 같다).
   토큰은 대시보드 claude_tokens() 와 같은 값이다(본문, subagents, workflows 포함, cache_read 는 total 밖에 따로).
   사본 폴더는 메시지 id 로 합치고, 다른 sessionId 가 물려받은 같은 id 는 먼저 시작한 원본 세션에 한 번만 센다.
   재지시(redirects)는 lk close 를 부른 세션(CLAUDE_CODE_SESSION_ID)이 그 세션에 보낸 메시지 수에서 첫 배정 하나를 뺀 값이다.
@@ -57,11 +68,13 @@ close(Paseo 세션, paseo ls --global 에 이름이나 id, shortId 가 있을 �
   알 수 없어 보지 않는다(그런 일은 worktree 를 --cwd 로 주어 띄운다). 기록 줄은 via "paseo", engine(provider), provider
   (provider/model), sessionId(Paseo id)를 두고, tokens, messages_in, from_caller, redirects 는 null, paseo_last_usage 에
   paseo inspect 의 LastUsage 를 그대로 둔다. claude 목록과 Paseo 목록에 같은 이름이 있으면 거부한다(id 로 닫는다).
-종료 코드: 0 됨, 2 규칙으로 거부(안전한지 모를 때 포함), 1 claude 나 paseo 실패, 기록 실패. 출력은 UTF-8 이다.
+종료 코드: 0 됨, 2 규칙으로 거부(안전한지 모를 때 포함), 1 claude 나 paseo 실패, 기록 실패, 검증 명령 실패. 출력은 UTF-8 이다.
 """
 import argparse
+import glob
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -295,8 +308,9 @@ def spawn_resident(a, extra, claude):
     name = a.resident
     if name.startswith('task-'):
         raise Refuse('task- 이름은 작업 세션이다. --name 으로 띄운다: ' + name)
-    if a.verify:
-        raise Refuse('--verify 는 작업 세션(--name)에만 준다')
+    for flag, given in (('--verify', a.verify), ('--scope', a.scope), ('--read-only', a.read_only)):
+        if given:
+            raise Refuse('%s 는 작업 세션(--name)에만 준다' % flag)
     hub = need_hub(a)
     d = read_json(os.path.join(hub, 'agents.json'))
     res = d.get('resident') if isinstance(d, dict) and isinstance(d.get('resident'), dict) else {}
@@ -366,6 +380,7 @@ def spawn(a, extra, claude, paseo):
     cwd = os.path.abspath(native(a.cwd))
     if not os.path.isdir(cwd):
         raise Refuse('폴더가 없다: ' + cwd)
+    limits = write_limits(a, cwd)
     rows = agents(claude)
     # 끝난 Paseo 세션은 claude agents --json 이 done 을 빼듯 뺀다. lk close 는 이 행도 찾아야 하니 paseo_rows 에서 빼지 않는다
     prow = [r for r in paseo_rows(paseo, need=a.engine != 'claude') if r.get('status') not in PASEO_FINISHED]
@@ -380,6 +395,9 @@ def spawn(a, extra, claude, paseo):
     if len(tasks) >= limit:
         raise Refuse('작업 세션이 이미 %d개 떠 있어(상한 %d) 띄우지 않는다. 끝난 세션을 lk close 로 닫고 다시 띄운다: %s' % (
             len(tasks), limit, ', '.join(tasks)))
+    if limits and a.engine != 'claude':
+        print('lk: 경고: Paseo 엔진(%s)에는 lanekeeper 훅이 돌지 않아 --scope, --read-only 로 쓰기를 막지 못한다. '
+              '기록에만 남긴다. 범위는 배정서 SCOPE 칸으로 전한다' % a.engine, file=sys.stderr)
     base = snapshot(cwd)   # 세션이 쓰기 전에. lk close 가 띄운 폴더의 사용자 파일을 세션 변경과 가른다
     if a.engine == 'claude':
         sess = spawn_claude(a, extra, claude, cwd)
@@ -387,13 +405,37 @@ def spawn(a, extra, claude, paseo):
         sess = spawn_paseo(a, extra, paseo, cwd)
     sess.setdefault('cwd', cwd)
     sess.setdefault('git_at_spawn', base)
+    sess.update(limits)
     sess.update({'spawned_at': iso(time.time()), 'by': caller(rows)})
     try:
         paths = record_spawn(hub, cwd, info['task'], a.verify, sess)
     except OSError as e:
-        raise Fail('세션은 떴지만(%s) 기록을 남기지 못했다: %s' % (sess['id'] or a.name, e))
-    print('lk: 작업 세션 %d/%d. 기록 %s' % (len(tasks) + 1, limit, ', '.join(paths)))
+        raise Fail('세션은 떴지만(%s) 기록을 남기지 못했다%s: %s' % (
+            sess['id'] or a.name, '. 쓰기 범위가 걸리지 않았으니 lk close 로 닫고 다시 띄운다' if limits else '', e))
+    print('lk: 작업 세션 %d/%d. 기록 %s%s' % (len(tasks) + 1, limit, ', '.join(paths), describe_limits(limits)))
     return 0
+
+
+def write_limits(a, cwd):
+    """--scope, --read-only 를 세션 기록 항목 꼴로. 상대 --scope 는 --cwd 기준 절대 경로로 둔다(lk 는 허브 폴더에서 불린다)."""
+    if a.scope and a.read_only:
+        raise Refuse('--scope 와 --read-only 는 함께 주지 않는다(읽기 전용은 모든 쓰기를 막는다)')
+    if any(not s.strip() for s in a.scope):
+        raise Refuse('--scope 에 빈 경로가 있다')
+    out = {}
+    if a.scope:
+        out['scope'] = [os.path.abspath(os.path.join(cwd, native(s))) for s in a.scope]
+    if a.read_only:
+        out['read_only'] = True
+    return out
+
+
+def describe_limits(limits):
+    if limits.get('read_only'):
+        return '. 읽기 전용(쓰기를 lane_guard 가 막는다)'
+    if limits.get('scope'):
+        return '. 쓰기 범위 %s' % ', '.join(limits['scope'])
+    return ''
 
 
 def spawn_claude(a, extra, claude, cwd):
@@ -698,6 +740,158 @@ def verify_record(hub, launch, cwd, t):
     return {'spec': spec, 'runs': runs}
 
 
+def verified_of(v, t, head):
+    """(검증됐는지, 아니면 이유). v 는 verify_record() 값이다.
+
+    검증 명령(spec, 없으면 기록에 나온 명령)마다 이 T 의 마지막 실행이 0 으로 끝났고, 그 HEAD 가 닫는 커밋(head)과 같아야 한다.
+    HEAD 가 없는 옛 줄은 커밋을 비교하지 않는다.
+    """
+    runs = [r for r in v.get('runs') or [] if isinstance(r, dict) and (not t or r.get('task') == t)]
+    cmds = list(v.get('spec') or []) or list(dict.fromkeys(str(r.get('cmd')) for r in runs))
+    if not cmds:
+        return False, '검증 명령도 lk verify 기록도 없다'
+    for c in cmds:
+        mine = [r for r in runs if r.get('cmd') == c]
+        if not mine:
+            return False, 'lk verify 로 돌린 기록이 없다: %s' % c
+        r = mine[-1]
+        if r.get('exit') != 0:
+            return False, '마지막 lk verify 가 실패했다(exit %s): %s' % (r.get('exit'), c)
+        if head and r.get('head') and r['head'] != head:
+            return False, '마지막 lk verify 는 다른 커밋(%s)에서 돌았다. 닫는 커밋은 %s: %s' % (
+                str(r['head'])[:8], head[:8], c)
+    return True, ''
+
+
+def warn_unverified(rec):
+    if not rec.get('verified'):
+        print('lk: 경고: 검증되지 않은 채 닫는다(%s). 기록에 verified false 로 남긴다. 막지는 않는다' % rec.get('verify_note'),
+              file=sys.stderr)
+
+
+T_ID = re.compile(r'T-\d{8}-\d{2,3}')
+VERIFY_TIMEOUT = 1800   # 검증 명령 하나의 상한(초)
+
+
+def task_id(s):
+    """T-YYYYMMDD-NN, 또는 작업 세션 이름에서 그 T 번호. 아니면 None."""
+    s = str(s or '').strip()
+    return s if T_ID.fullmatch(s) else (task_name(s) or {}).get('task')
+
+
+def find_transcript(short):
+    """claude agents 에 없는 세션(이미 rm)의 transcript. 파일 이름이 sessionId 라 짧은 id 로 앞자리를 맞춘다. 가장 최근 것."""
+    hits = glob.glob(os.path.join(server.PROJECTS, '*', glob.escape(short) + '*.jsonl')) if short else []
+    return max(hits, key=os.path.getmtime) if hits else None
+
+
+def work_place(s, row_cwd):
+    """session_places() 값에서 세션이 마지막에 일한 폴더. (폴더, 못 찾은 이유).
+
+    session_safety() 가 기록의 workdir 를 고르는 규칙과 같다: 마지막 cwd 를 품은 옮겨 간 worktree, 옮겨 가지 않았거나 띄운
+    저장소로 돌아왔으면 띄운 폴더, 그 밖에는 남아 있는 마지막 worktree.
+    """
+    launch, last = s['launch'] or row_cwd, s['last'] or row_cwd
+    entered = [e for e in s['entered'] if not same(e['path'], launch)]
+    alive = [e['path'] for e in entered if os.path.isdir(e['path'])]
+    work = ([p for p in alive if last and within(last, p)] or [None])[-1]
+    if not entered or work is None and last and same(toplevel(last), toplevel(launch)):
+        work = launch
+    work = work or (alive[-1] if alive else '')
+    if not work or not os.path.isdir(work):
+        return '', '세션이 일한 폴더가 남아 있지 않다(%s)' % (work or launch or '모름')
+    return work, ''
+
+
+def session_workdir(sess, claude):
+    """lk spawn 기록의 세션 항목이 일한 폴더. (폴더, 못 찾은 이유). lk close 가 보는 자리와 같다.
+
+    Paseo 세션은 띄운 폴더(lk close 도 그 폴더를 본다). claude 세션은 transcript 에서 찾는다. claude agents --json --all 에
+    있으면 그 sessionId 로, 없으면(이미 닫힘) 짧은 id 로 transcript 파일을 찾는다.
+    """
+    cwd = str(sess.get('cwd') or '')
+    if sess.get('engine'):
+        return (cwd, '') if cwd and os.path.isdir(cwd) else ('', '띄운 폴더가 없다: %s' % (cwd or '기록에 없음'))
+    short = str(sess.get('id') or '')
+    if not short:
+        return '', '기록에 세션 id 가 없어 transcript 를 찾지 못한다'
+    try:
+        row = next((r for r in agents(claude, all_=True) if r.get('id') == short), None)
+    except Fail:
+        row = None                                    # claude 가 실패해도 transcript 파일로 찾는다
+    sid = str((row or {}).get('sessionId') or '')
+    path = server.transcript_path(sid, str((row or {}).get('cwd') or cwd)) if sid else None
+    path = path or find_transcript(short)
+    if not path:
+        return '', 'transcript 를 찾지 못해(id %s) 세션이 일한 곳을 모른다' % short
+    try:
+        return work_place(session_places(path), cwd)
+    except OSError as e:
+        return '', 'transcript 를 읽지 못했다(%s)' % e
+
+
+def run_verify(cmd, cwd):
+    """검증 명령 하나의 종료 코드. cd ... && ... 꼴도 받게 셸로 돌리고 출력은 그대로 흘려보낸다. 입력은 막는다."""
+    sys.stdout.flush()
+    sys.stderr.flush()
+    try:
+        return subprocess.run(cmd, shell=True, cwd=cwd, stdin=subprocess.DEVNULL, timeout=VERIFY_TIMEOUT).returncode
+    except subprocess.TimeoutExpired:
+        print('lk: %d초가 지나 멈췄다: %s' % (VERIFY_TIMEOUT, cmd), file=sys.stderr)
+        return 124
+    except OSError as e:
+        print('lk: 돌리지 못했다(%s): %s' % (e, cmd), file=sys.stderr)
+        return 127
+
+
+def verify(a, claude):
+    """T 기록의 검증 명령을 세션이 일한 폴더에서 돌리고 <git-dir>/lanekeeper/verify.jsonl 에 명령마다 한 줄 남긴다.
+
+    줄은 {"task", "cmd", "exit", "head", "at"} 이다. git 폴더라 작업 트리의 변경 검사에 걸리지 않고, lk close 가 같은 자리를
+    읽는다(verify_record). 모두 통과면 0, 하나라도 실패면 1, 돌리기 전에 거부하면 2.
+    """
+    hub = need_hub(a)
+    t = task_id(a.task)
+    if not t:
+        raise Refuse('T 번호는 T-YYYYMMDD-NN 꼴이다(작업 세션 이름도 받는다). 받은 값: %s' % a.task)
+    path = os.path.join(hub, STATE, 'tasks', t + '.json')
+    rec = read_json(path)
+    if not isinstance(rec, dict):
+        raise Refuse('lk spawn 기록이 없다: %s' % path)
+    cmds = [c for c in rec.get('verify') or [] if isinstance(c, str) and c.strip()]
+    if not cmds:
+        raise Refuse('%s 기록에 검증 명령이 없다. 띄울 때 lk spawn --verify "<명령>" 으로 준다' % t)
+    sessions = [s for s in rec.get('sessions') or [] if isinstance(s, dict)]
+    if a.session:
+        sessions = [s for s in sessions if a.session in (s.get('name'), s.get('id'))]
+    if not sessions:
+        raise Refuse('%s 기록에 %s세션이 없다' % (t, a.session + ' ' if a.session else ''))
+    sess = sessions[-1]
+    where, why = session_workdir(sess, claude)
+    if not where:
+        raise Refuse('%s(%s): %s' % (sess.get('name') or t, sess.get('id') or '', why))
+    gd = git_out(where, 'rev-parse', '--git-dir')
+    if not gd:
+        raise Refuse('%s 는 git 저장소가 아니라 검증 기록 자리(<git-dir>/lanekeeper/verify.jsonl)가 없다' % where)
+    out = os.path.join(where, gd, 'lanekeeper', 'verify.jsonl')
+    passed = 0
+    for cmd in cmds:
+        head = git_out(where, 'rev-parse', '--verify', '-q', 'HEAD') or ''
+        print('lk: 검증 %s(%s, %s): %s' % (t, where, head[:8] or 'HEAD 없음', cmd))
+        code = run_verify(cmd, where)
+        try:
+            os.makedirs(os.path.dirname(out), exist_ok=True)
+            with open(out, 'a', encoding='utf-8', newline='\n') as f:
+                f.write(json.dumps({'task': t, 'cmd': cmd, 'exit': code, 'head': head, 'at': iso(time.time())},
+                                   ensure_ascii=False) + '\n')
+        except OSError as e:
+            raise Fail('검증 기록을 남기지 못했다(%s): %s' % (out, e))
+        print('lk: exit %d' % code)
+        passed += code == 0
+    print('lk: %s 검증 %d개 중 %d개 통과. 기록 %s' % (t, len(cmds), passed, out))
+    return 0 if passed == len(cmds) else 1
+
+
 def received(path, name):
     """그 세션이 받은 다른 세션 메시지. 대기열에 들어갔다 전달되며 두 번 남은 것은 하나로 센다(msg_id, 없으면 본문과 시각)."""
     if not path:
@@ -717,13 +911,15 @@ def close_record(r, rows, hub, t, places, work, path):
     now, started = time.time(), r.get('startedAt')
     started = started / 1000 if isinstance(started, (int, float)) else None
     last = os.path.getmtime(path) if path else None
+    v = verify_record(hub, cwd, work['path'], t)
+    ok, note = verified_of(v, t, work['head'])
     return {'closed_at': iso(now), 'task': t, 'name': name, 'id': r.get('id'), 'sessionId': sid, 'cwd': cwd,
             'workdir': work['path'], 'branch': work['branch'], 'head': work['head'], 'git': work['git'], 'places': places,
             'started_at': iso(started) if started else '', 'last_activity_at': iso(last) if last else '',
             'elapsed_s': round(now - started) if started else None,
             'active_s': round(last - started) if started and last else None,
             'tokens': server.claude_tokens(path), 'messages_in': len(msgs), 'from_caller': mine, 'caller': who,
-            'redirects': max((mine if who else len(msgs)) - 1, 0), 'verify': verify_record(hub, cwd, work['path'], t),
+            'redirects': max((mine if who else len(msgs)) - 1, 0), 'verify': v, 'verified': ok, 'verify_note': note,
             'transcript': path or '', 'lk': version()}
 
 
@@ -762,6 +958,8 @@ def paseo_record(p, info, rows, hub, t, place):
     now, started, last = time.time(), stamp(info.get('CreatedAt')), stamp(info.get('UpdatedAt'))
     provider, model = str(info.get('Provider') or ''), str(info.get('Model') or '')
     model = '' if model == '-' else model   # inspect.js 는 모델을 모르면 "-" 를 낸다
+    v = verify_record(hub, cwd, cwd, t)
+    ok, note = verified_of(v, t, place['head'])
     return {'closed_at': iso(now), 'via': 'paseo', 'engine': provider, 'provider': provider + ('/' + model if model else ''),
             'task': t, 'name': str(p.get('name') or ''), 'id': pid, 'sessionId': pid, 'cwd': cwd, 'workdir': cwd,
             'branch': place['branch'], 'head': place['head'], 'git': place['git'], 'places': [place],
@@ -769,7 +967,7 @@ def paseo_record(p, info, rows, hub, t, place):
             'elapsed_s': round(now - started) if started else None,
             'active_s': round(last - started) if started and last else None,
             'tokens': None, 'paseo_last_usage': info.get('LastUsage'), 'messages_in': None, 'from_caller': None,
-            'caller': caller(rows), 'redirects': None, 'verify': verify_record(hub, cwd, cwd, t), 'transcript': '',
+            'caller': caller(rows), 'redirects': None, 'verify': v, 'verified': ok, 'verify_note': note, 'transcript': '',
             'lk': version()}
 
 
@@ -811,10 +1009,12 @@ def close_paseo(hub, p, rows, paseo):
         raise Refuse(why + '. 세션은 멈춰 두었다(paseo send %s 로 다시 연다)' % pid)
     path = os.path.join(hub, STATE, 'closed.jsonl')
     place = {'path': cwd, 'branch': branch, 'head': head, 'git': why}
+    rec = paseo_record(p, info, rows, hub, t, place)
     try:
-        append_once(path, paseo_record(p, info, rows, hub, t, place))
+        append_once(path, rec)
     except OSError as e:
         raise Fail('기록을 남기지 못해 보관하지 않았다. 세션은 멈춰 두었다(paseo send %s 로 다시 연다): %s' % (pid, e))
+    warn_unverified(rec)
     # --force: 멈춘 직후에도 running 으로 남아 있으면 archive 가 거부한다. 검사를 마쳤으니 남은 차례는 끊는다
     code, out, err = paseo(['archive', pid, '--force'])
     if code != 0:
@@ -856,10 +1056,12 @@ def close(a, claude, paseo):
     if not ok:
         raise Refuse(why + '. 세션은 멈춰 두었다(claude attach %s 로 다시 연다)' % sid)
     path = os.path.join(hub, STATE, 'closed.jsonl')
+    rec = close_record(r, rows, hub, t, places, work, tpath)
     try:
-        append_once(path, close_record(r, rows, hub, t, places, work, tpath))
+        append_once(path, rec)
     except OSError as e:
         raise Fail('기록을 남기지 못해 지우지 않았다. 세션은 멈춰 두었다(claude attach %s 로 다시 연다): %s' % (sid, e))
+    warn_unverified(rec)
     code, out, err = claude(['rm', sid])
     sys.stdout.write(out)
     sys.stderr.write(err)
@@ -879,7 +1081,7 @@ def main(argv=None, claude=run_claude, paseo=None):
     if '--' in argv:
         i = argv.index('--')
         argv, extra = argv[:i], argv[i + 1:]
-    ap = argparse.ArgumentParser(prog='lk', description='lanekeeper 작업 세션 띄우기와 닫기')
+    ap = argparse.ArgumentParser(prog='lk', description='lanekeeper 작업 세션 띄우기, 검증, 닫기')
     sub = ap.add_subparsers(dest='cmd', required=True)
     sp = sub.add_parser('spawn', help='작업 세션(--name)이나 상주 세션(--resident)을 띄운다. claude 는 claude --bg, '
                                       'codex 와 antigravity 는 paseo run')
@@ -893,16 +1095,26 @@ def main(argv=None, claude=run_claude, paseo=None):
     sp.add_argument('--effort', default=None, help='claude --effort(기본 high, 복잡한 일은 xhigh). codex 는 --thinking 으로 '
                                                    '넘기고 없으면 provider 기본값. antigravity 는 받지 않는다(모델 id 로 고른다)')
     sp.add_argument('--verify', action='append', default=[], metavar='명령', help='완료 확인 명령(여러 번)')
+    sp.add_argument('--scope', action='append', default=[], metavar='경로',
+                    help='이 세션이 쓸 수 있는 경로(여러 번). 상대 경로는 --cwd 기준. 밖은 lane_guard 훅이 막는다(claude 엔진만)')
+    sp.add_argument('--read-only', action='store_true', help='이 세션의 쓰기를 모두 lane_guard 훅이 막는다(claude 엔진만)')
     sp.add_argument('--hub', default='', help='허브 폴더')
     cp = sub.add_parser('close', help='기록을 남기고 닫는다. claude 는 claude stop, rm. Paseo 세션은 paseo stop, archive')
     cp.add_argument('key', metavar='이름|id')
     cp.add_argument('--hub', default='', help='허브 폴더')
+    vp = sub.add_parser('verify', help='T 기록의 검증 명령을 세션이 일한 폴더에서 돌리고 <git-dir>/lanekeeper/verify.jsonl 에 '
+                                       '남긴다')
+    vp.add_argument('task', metavar='T-YYYYMMDD-NN', help='T 번호(작업 세션 이름도 받는다)')
+    vp.add_argument('--session', default='', metavar='이름|id', help='T 에 세션이 여럿일 때 고른다. 없으면 마지막에 띄운 세션')
+    vp.add_argument('--hub', default='', help='허브 폴더')
     a = ap.parse_args(argv)
     try:
         if a.cmd == 'spawn':
             return spawn(a, extra, claude, paseo)
         if extra:
-            raise Refuse('lk close 는 -- 뒤 인자를 받지 않는다')
+            raise Refuse('lk %s 는 -- 뒤 인자를 받지 않는다' % a.cmd)
+        if a.cmd == 'verify':
+            return verify(a, claude)
         return close(a, claude, paseo)
     except (Refuse, Fail) as e:
         print('lk: ' + str(e), file=sys.stderr)

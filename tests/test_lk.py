@@ -1146,3 +1146,216 @@ def test_run_paseo_timeout_is_not_missing(monkeypatch):
     monkeypatch.setattr(lk.subprocess, 'run', boom)
     code, _, err = REAL_RUN_PASEO(['ls'])
     assert code not in (0, 127) and err
+
+
+# 0.10.0 쓰기 범위(lk spawn --scope, --read-only): 세션 항목에 남기고 lane_guard 가 session_id 로 찾는다
+sys.path.insert(0, os.path.join(ROOT, 'hooks'))
+import lane_guard  # noqa: E402
+
+SNAME = 'task-T20261215-02-s'
+
+
+def record(hub, t):
+    return json.loads((hub / '.lanekeeper' / 'tasks' / (t + '.json')).read_text(encoding='utf-8'))
+
+
+def test_spawn_saves_scope(hub, repo, tmp_path, capsys):
+    other = tmp_path / 'other'
+    c = Claude()
+    assert spawn(c, '--hub', str(hub), '--cwd', str(repo), '--name', SNAME, '--scope', 'src',
+                 '--scope', str(other)) == 0, capsys.readouterr()
+    [s] = record(hub, 'T-20261215-02')['sessions']
+    assert s['scope'] == [os.path.join(str(repo), 'src'), str(other)], '상대 경로는 --cwd 기준 절대 경로로'
+    assert 'read_only' not in s and '범위' in capsys.readouterr().out
+    common = os.path.join(str(repo), git(repo, 'rev-parse', '--git-common-dir'))
+    with open(os.path.join(common, 'lanekeeper', 'tasks', 'T-20261215-02.json'), encoding='utf-8') as f:
+        assert json.load(f)['sessions'][0]['scope'] == s['scope'], '저장소 쪽 사본에도'
+    # 훅은 session_id(sessionId 전체)로 이 항목을 찾는다. 가짜 claude 의 sessionId 는 abcd1234-0000
+    found = lane_guard.find_session(str(hub), 'abcd1234-0000')
+    assert found['scope'] == s['scope']
+    inp = {'tool_name': 'Write', 'tool_input': {'file_path': str(repo / 'docs' / 'a.md')}, 'cwd': str(repo),
+           'session_id': 'abcd1234-0000'}
+    assert '범위 밖' in lane_guard.check(inp, str(hub), lanes=({}, '', ''))
+    inp['tool_input']['file_path'] = str(repo / 'src' / 'a.py')
+    assert not lane_guard.check(inp, str(hub), lanes=({}, '', ''))
+
+
+def test_spawn_read_only(hub, repo, capsys):
+    assert spawn(Claude(), '--hub', str(hub), '--cwd', str(repo), '--name', SNAME, '--read-only') == 0
+    [s] = record(hub, 'T-20261215-02')['sessions']
+    assert s['read_only'] is True and 'scope' not in s and '읽기 전용' in capsys.readouterr().out
+
+
+def test_spawn_without_scope_keeps_old_record(hub, repo):
+    assert spawn(Claude(), '--hub', str(hub), '--cwd', str(repo), '--name', SNAME) == 0
+    [s] = record(hub, 'T-20261215-02')['sessions']
+    assert 'scope' not in s and 'read_only' not in s
+
+
+@pytest.mark.parametrize('args,word', [
+    (['--scope', 'src', '--read-only'], '함께'),
+    (['--scope', ' '], '--scope'),
+])
+def test_spawn_scope_refuses(hub, repo, args, word, capsys):
+    c = Claude()
+    assert spawn(c, '--hub', str(hub), '--cwd', str(repo), '--name', SNAME, *args) == 2
+    assert word in capsys.readouterr().err and not c.did('--bg')
+
+
+@pytest.mark.parametrize('args', [['--scope', 'src'], ['--read-only']])
+def test_spawn_resident_refuses_scope(roster_hub, args, capsys):
+    c = Claude()
+    assert spawn(c, '--hub', str(roster_hub), '--resident', 'WF1', *args) == 2
+    assert '작업 세션' in capsys.readouterr().err and not c.did('--bg')
+
+
+def test_spawn_paseo_scope_warns(hub, repo, paseo, capsys):
+    """Paseo 엔진에는 lanekeeper 훅이 돌지 않는다. 경고하고 기록에는 남긴다."""
+    assert spawn(Claude(), '--hub', str(hub), '--cwd', str(repo), '--name', PNAME, '--engine', 'codex',
+                 '--scope', 'src') == 0
+    err = capsys.readouterr().err
+    assert '경고' in err and '훅' in err and 'codex' in err
+    [s] = record(hub, 'T-20261126-01')['sessions']
+    assert s['scope'] == [os.path.join(str(repo), 'src')]
+    assert lane_guard.find_session(str(hub), s['id']) is None, '훅은 Paseo 항목을 맞추지 않는다'
+
+
+# 0.10.0 lk verify <T>: 세션이 일한 곳에서 T 기록의 검증 명령을 돌리고 <git-dir>/lanekeeper/verify.jsonl 에 한 줄씩
+def pycmd(code):
+    """sh 와 cmd.exe 에서 같게 도는 python 한 줄."""
+    return subprocess.list2cmdline([sys.executable, '-c', code])
+
+
+PASS = pycmd("import os,sys; sys.exit(0 if os.path.basename(os.getcwd()) == 'w' else 5)")   # worktree w 에서만 통과
+FAIL = pycmd('import sys; sys.exit(3)')
+VT = 'T-20261116-06'   # NAME 의 T 번호
+
+
+def verify(claude, hub, *args):
+    return lk.main(['verify', '--hub', str(hub)] + list(args), claude=claude)
+
+
+def runs(where):
+    gd = git(where, 'rev-parse', '--git-dir')
+    p = os.path.join(str(where), gd, 'lanekeeper', 'verify.jsonl')
+    with open(p, encoding='utf-8') as f:
+        return [json.loads(x) for x in f]
+
+
+def task_record(hub, t, verify_cmds, sessions):
+    d = hub / '.lanekeeper' / 'tasks'
+    d.mkdir(parents=True, exist_ok=True)
+    (d / (t + '.json')).write_text(json.dumps({'task': t, 'verify': verify_cmds, 'sessions': sessions}), encoding='utf-8')
+
+
+def test_verify_runs_in_entered_worktree(hub, moved, capsys):
+    repo, wt, rows = moved
+    task_record(hub, VT, [PASS, FAIL], [{'name': NAME, 'id': 'm1234567', 'cwd': str(repo)}])
+    assert verify(Claude(rows), hub, VT) == 1, capsys.readouterr()
+    got = runs(wt)
+    head = git(wt, 'rev-parse', 'HEAD')
+    assert [(r['task'], r['cmd'], r['exit'], r['head']) for r in got] == [(VT, PASS, 0, head), (VT, FAIL, 3, head)], got
+    assert all(set(r) == {'task', 'cmd', 'exit', 'head', 'at'} and r['at'].startswith('20') for r in got)
+    assert not git(wt, 'status', '--porcelain'), '작업 트리 밖(git 폴더)에 쓴다'
+    out = capsys.readouterr().out
+    assert '1' in out and 'verify.jsonl' in out
+    task_record(hub, VT, [PASS], [{'name': NAME, 'id': 'm1234567', 'cwd': str(repo)}])
+    assert verify(Claude(rows), hub, 'task-T20261116-06-w') == 0, '세션 이름으로도 T 를 받는다'
+    assert len(runs(wt)) == 3
+
+
+def test_verify_after_session_is_gone_from_list(hub, moved, capsys):
+    """claude agents 에 없는 세션(이미 rm)도 transcript 를 짧은 id 로 찾는다."""
+    repo, wt, rows = moved
+    (hub / '.lanekeeper' / 'tasks').mkdir(parents=True)
+    task_record(hub, VT, [PASS], [{'name': NAME, 'id': 'm-sid', 'cwd': str(repo)}])   # transcript 이름 앞자리
+    assert verify(Claude([]), hub, VT) == 0, capsys.readouterr()
+    assert runs(wt)[-1]['exit'] == 0
+
+
+def test_verify_picks_session(hub, moved, tmp_path, capsys):
+    repo, wt, rows = moved
+    task_record(hub, VT, [PASS], [{'name': NAME, 'id': 'm1234567', 'cwd': str(repo)},
+                                  {'name': NAME + '2', 'id': 'z1234567', 'cwd': str(tmp_path / 'gone')}])
+    assert verify(Claude(rows), hub, VT) == 2, '마지막 세션 폴더가 없으면 거부'
+    assert verify(Claude(rows), hub, VT, '--session', NAME) == 0, capsys.readouterr()
+
+
+def test_verify_paseo_session_uses_launch_folder(hub, repo, paseo, capsys):
+    assert spawn(Claude(), '--hub', str(hub), '--cwd', str(repo), '--name', PNAME, '--engine', 'codex',
+                 '--verify', FAIL) == 0
+    assert verify(Claude(), hub, 'T-20261126-01') == 1
+    assert [r['exit'] for r in runs(repo)] == [3]
+
+
+@pytest.mark.parametrize('setup,args,word', [
+    (None, ['T-20261116-06'], '기록'),
+    ([], ['T-20261116-06'], '--verify'),
+    (['x'], ['T-2026'], 'T-'),
+])
+def test_verify_refuses(hub, setup, args, word, capsys):
+    if setup is not None:
+        task_record(hub, VT, setup, [{'name': NAME, 'id': 'm1234567'}])
+    assert verify(Claude(), hub, *args) == 2
+    assert word in capsys.readouterr().err
+
+
+def test_verify_refuses_non_git_folder(hub, tmp_path, projects, capsys):
+    d = tmp_path / 'plain'
+    d.mkdir()
+    trail(projects, 'p1234567-sid', d)
+    task_record(hub, VT, [PASS], [{'name': NAME, 'id': 'p1234567', 'cwd': str(d)}])
+    assert verify(Claude(), hub, VT) == 2 and 'git' in capsys.readouterr().err
+
+
+# lk close: 마지막 verify 가 없거나 실패면 막지 않고 경고, closed.jsonl 에 verified
+def test_close_warns_without_verify(hub, moved, capsys):
+    repo, wt, rows = moved
+    git(wt, 'push', '-q', 'origin', 'feat')
+    task_record(hub, VT, [PASS], [{'name': NAME, 'id': 'm1234567', 'cwd': str(repo)}])
+    assert close(Claude(rows), hub, NAME) == 0
+    err = capsys.readouterr().err
+    assert '경고' in err and '검증' in err
+    [r] = closed(hub)
+    assert r['verified'] is False and r['verify_note'], r
+
+
+def test_close_warns_on_failed_verify(hub, moved, capsys):
+    repo, wt, rows = moved
+    git(wt, 'push', '-q', 'origin', 'feat')
+    task_record(hub, VT, [PASS, FAIL], [{'name': NAME, 'id': 'm1234567', 'cwd': str(repo)}])
+    assert verify(Claude(rows), hub, VT) == 1
+    capsys.readouterr()
+    assert close(Claude(rows), hub, NAME) == 0
+    assert '실패' in capsys.readouterr().err and closed(hub)[0]['verified'] is False
+
+
+def test_close_verified(hub, moved, capsys):
+    repo, wt, rows = moved
+    git(wt, 'push', '-q', 'origin', 'feat')
+    task_record(hub, VT, [PASS], [{'name': NAME, 'id': 'm1234567', 'cwd': str(repo)}])
+    assert verify(Claude(rows), hub, VT) == 0
+    capsys.readouterr()
+    assert close(Claude(rows), hub, NAME) == 0
+    assert '경고' not in capsys.readouterr().err
+    [r] = closed(hub)
+    assert r['verified'] is True and r['verify_note'] == '' and r['verify']['runs'][-1]['exit'] == 0
+
+
+def test_close_verify_on_older_commit_warns(hub, moved, capsys):
+    repo, wt, rows = moved
+    task_record(hub, VT, [PASS], [{'name': NAME, 'id': 'm1234567', 'cwd': str(repo)}])
+    assert verify(Claude(rows), hub, VT) == 0
+    (wt / 'c.txt').write_text('c\n')
+    git(wt, 'add', '.')
+    git(wt, 'commit', '-qm', 'c after verify')
+    git(wt, 'push', '-q', 'origin', 'feat')
+    capsys.readouterr()
+    assert close(Claude(rows), hub, NAME) == 0
+    assert '커밋' in capsys.readouterr().err and closed(hub)[0]['verified'] is False
+
+
+def test_close_paseo_records_verified(hub, repo, paseo, spawned, capsys):
+    commit_on_branch(repo, 'feat', push=True)
+    assert close(Claude(), hub, PNAME) == 0
+    assert '경고' in capsys.readouterr().err and closed(hub)[0]['verified'] is False
