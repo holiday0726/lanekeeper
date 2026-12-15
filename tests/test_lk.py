@@ -1435,6 +1435,8 @@ def test_hub_management_only(skill_home, hub, monkeypatch):
     assert '--disable-slash-commands' in args
     assert 'hub-sessions' in args[-1] and 'officecli' not in args[-1]
     assert 'PRIVATE INSTRUCTIONS' not in args[-1]
+    assert 'sanitized routing summary' in args[-1] and 'full request' not in args[-1]
+    assert 'kind=compound' in args[-1] and 'hub.deliveries' in args[-1]
 
 
 def test_session_profiles_are_independent(skill_home, hub, repo):
@@ -1612,6 +1614,7 @@ def test_direct_codex_hub(skill_home, hub, monkeypatch):
     [cmd] = calls
     assert 'skills.include_instructions=false' in cmd
     assert 'hub-sessions' in cmd[-1] and 'officecli' not in cmd[-1]
+    assert 'depends_on' in cmd[-1] and '--read-only' in cmd[-1]
 
 
 def test_document_routing_and_conditional_skills(skill_home, hub, capsys):
@@ -1732,3 +1735,223 @@ def test_supervisor_profile(skill_home, hub, repo, monkeypatch):
     assert spawn(c, '--supervisor', '--name', NAME+'-supervisor', '--cwd', str(repo), '--hub', str(hub)) == 0
     command = c.did('--bg')[0]
     assert '--settings' in command and 'hub-sessions' in command[-1] and 'officecli' not in command[-1]
+
+
+COMPOUND = ('어제 말한 WF1 워크플로 오류 수정하고 WF2 적재 파이프라인 고도화 계획 세워줘 '
+            '완료되면 gdrive에 지정된 폴더에 각각 문서 작성해서 올려줘')
+
+
+@pytest.fixture
+def development(skill_home):
+    for name in ('codebase-memory', 'git-message'):
+        folder = skill_home.Path.home() / '.claude/skills' / name
+        folder.mkdir()
+        (folder / 'SKILL.md').touch()
+    return skill_home
+
+
+@pytest.mark.parametrize('action', ['route', 'explain'])
+def test_compound_route(development, hub, capsys, action):
+    capsys.readouterr()
+    assert lk.main(['skills', action, '--hub', str(hub), '--task', COMPOUND]) == 0
+    result = json.loads(capsys.readouterr().out)
+    first, second, doc1, doc2 = result['tasks']
+    assert [t['category'] for t in result['tasks']] == ['development'] * 2 + ['document'] * 2
+    assert first['engine'] == 'claude' and 'codebase-memory' in first['skills']
+    assert doc1['engine'] == 'codex' and 'chan-humanizer' in doc1['skills']
+    assert 'WF1' in first['task'] and 'WF2' in second['task']
+    assert first['scope'] == 'modify' and second['read_only']
+    assert all('gdrive' not in t['task'] and '올려' not in t['task'] for t in result['tasks'])
+    assert 'WF1 워크플로 오류 수정' in doc1['task'] and 'WF2' not in doc1['task']
+    assert 'WF2 적재 파이프라인 고도화 계획' in doc2['task'] and 'WF1' not in doc2['task']
+    assert all(word not in d['task'] for d in (doc1, doc2) for word in ('각각', '폴더', '완료되면'))
+    assert first['depends_on'] == second['depends_on'] == []
+    assert [doc1['depends_on'], doc2['depends_on']] == [[first['id']], [second['id']]]
+    assert [d['depends_on'] for d in result['hub']['deliveries']] == [[doc1['id']], [doc2['id']]]
+    assert not (hub / '.lanekeeper/tasks').exists()
+
+
+def test_compound_variants(development, hub, capsys):
+    def route(task):
+        capsys.readouterr()
+        assert lk.main(['skills', 'route', '--hub', str(hub), '--task', task]) == 0
+        return json.loads(capsys.readouterr().out)['tasks']
+
+    a, b, doc = route('결제 버그 수정 및 커밋하고 검색 API 개선 계획 수립 후 통합 보고서 DOCX로 작성')
+    assert a['matched'] == ['git-message'] and not b['matched']
+    assert doc['matched'] == ['officecli'] and doc['depends_on'] == [a['id'], b['id']]
+    a, b = route('로그인 오류를 고치고, 주문 서비스 리팩터링 계획을 세워 주세요')
+    assert not a['read_only'] and b['read_only']
+    a, b, d1, d2 = route('검색 버그 고쳐주고 배송 API 개선 계획 세워서 각각 DOCX 보고서 작성 후 업로드')
+    assert all(doc['matched'] == ['officecli'] for doc in (d1, d2))
+    assert d2['depends_on'] == [b['id']]
+    a, b = route('인증 서비스 수정 후 결제 모듈 조사')
+    assert b['depends_on'] == [a['id']] and b['read_only']
+
+
+@pytest.mark.parametrize('task', ['오류 수정과 개선 계획을 담은 보고서 작성해서 올려줘',
+                                  '오류 수정 및 개선 계획을 담은 문서 작성',
+                                  'API 오류 분석 및 수정 계획을 포함한 보고서 작성',
+                                  'API 버그 수정 계획서 작성', '문서 오타 수정하고 표도 확인',
+                                  '로그인 오류 수정하고 테스트해줘', 'PPTX 작성 후 드라이브에 업로드'])
+def test_single_output_keeps_classifier(skill_home, hub, monkeypatch, capsys, task):
+    monkeypatch.setattr(skill_home, 'classify', lambda cfg, summary, cwd: 'document')
+    capsys.readouterr()
+    assert lk.main(['skills', 'explain', '--hub', str(hub), '--task', task]) == 0
+    assert json.loads(capsys.readouterr().out)['category'] == 'document'
+
+
+def test_compound_spawn_refused_before_launch(skill_home, hub, repo, capsys):
+    c = Claude()
+    assert spawn(c, '--name', PNAME, '--cwd', str(repo), '--hub', str(hub), '--task', COMPOUND) == 2
+    assert 'lk skills explain' in capsys.readouterr().err
+    assert not c.calls and not (hub / '.lanekeeper/tasks').exists()
+
+
+@pytest.mark.parametrize('task, category', [
+    ('제안서 문구 수정하고 PPTX로 만들어 줘', 'document'),
+    ('영상 효과음 수정하고 발표자료 만들어줘', 'scene-video'),
+    ('소개글 수정하고 보고서 작성', 'document'),
+    ('영상 자막 오류 수정하고 발표자료 만들어 줘', 'scene-video'),
+])
+def test_non_development_uses_original_classifier(skill_home, hub, monkeypatch, capsys, task, category):
+    seen = []
+
+    def classify(cfg, summary, cwd):
+        seen.append(summary)
+        return category
+
+    monkeypatch.setattr(skill_home, 'classify', classify)
+    capsys.readouterr()
+    assert lk.main(['skills', 'route', '--hub', str(hub), '--task', task]) == 0
+    assert seen == [task]
+    assert json.loads(capsys.readouterr().out)['category'] == category
+
+
+@pytest.mark.parametrize('ending', ['작성만 하고 업로드하지 마', '업로드하지 마', '공유하지 말고', '전달하지 마', '올리지 마세요',
+                                    '공유 폴더에 업로드하지 말아줘', '전송은 하지 말 것', '업로드 금지',
+                                    '공유 폴더는 참고만 해'])
+def test_no_delivery(development, hub, capsys, ending):
+    task = 'WF1 오류 수정하고 WF2 개선 계획 세워줘 각각 보고서 ' + ending
+    capsys.readouterr()
+    assert lk.main(['skills', 'explain', '--hub', str(hub), '--task', task]) == 0
+    plan = json.loads(capsys.readouterr().out)
+    assert len(plan['tasks']) == 4
+    assert plan['hub']['deliveries'] == []
+    assert '전달' not in plan['hub']['next_step']
+    assert all('보고서' in d['task'] and '공유' not in d['task'] for d in plan['tasks'][2:])
+
+
+@pytest.mark.parametrize('sequence', ['한 다음', '한 뒤에', '하고 나서', ' 후'])
+def test_sequential_document_briefs(development, hub, capsys, sequence):
+    folder = development.Path.home() / '.claude/skills/archify'
+    folder.mkdir()
+    (folder / 'SKILL.md').touch()
+    task = (f'로그인 API 오류 수정{sequence} 결제 모듈 개선 계획 세워줘 '
+            '완료되면 각각 구성도가 있는 DOCX 보고서 작성해서 공유 폴더에 업로드해줘')
+    capsys.readouterr()
+    assert lk.main(['skills', 'route', '--hub', str(hub), '--task', task]) == 0
+    plan = json.loads(capsys.readouterr().out)
+    a, b, first, second = plan['tasks']
+    assert b['depends_on'] == [a['id']] and b['read_only']
+    assert '로그인 API 오류 수정' in first['task'] and '결제' not in first['task']
+    assert '결제 모듈 개선 계획' in second['task'] and '로그인' not in second['task']
+    for doc in (first, second):
+        assert doc['matched'] == ['archify', 'officecli']
+        assert all(word in doc['task'] for word in ('구성도', 'DOCX', '보고서'))
+        assert not any(word in doc['task'] for word in ('각각', '공유', '폴더', '업로드', '완료되면', '세워줘'))
+    assert len(plan['hub']['deliveries']) == 2
+    assert all('공유 폴더' in d['request'] for d in plan['hub']['deliveries'])
+
+
+@pytest.fixture
+def routing_examples(development, hub, capsys, monkeypatch):
+    monkeypatch.setattr(development, 'embed', lambda *_: pytest.fail('unexpected embedding request'))
+
+    def route(task, *options):
+        capsys.readouterr()
+        assert lk.main(['skills', 'explain', '--hub', str(hub), '--task', task, *options]) == 0
+        return json.loads(capsys.readouterr().out)
+
+    return route
+
+
+def test_routing_examples_code_restrictions(routing_examples):
+    plan = routing_examples('회원 API 오류 수정하고 결제 API 개선 계획 세워 줘. 각각 보고서 작성해서 Drive에 올려줘. 코드는 배포하지 마')
+    assert len(plan['hub']['deliveries']) == 2
+    assert '코드는 배포하지 마' in plan['summary']
+    plan = routing_examples('코드는 수정하지 말고 결제 API 오류 원인만 분석해 줘. 결과는 문서로 작성해서 Drive에 올려 줘')
+    analysis, doc = plan['tasks']
+    assert analysis['read_only'] and doc['depends_on'] == [analysis['id']]
+    assert [d['depends_on'] for d in plan['hub']['deliveries']] == [[doc['id']]]
+
+
+@pytest.mark.parametrize('destination, count', [
+    ('공유 폴더에 저장해 줘', 1), ('Drive에 저장해 줘', 1), ('구글 드라이브에 저장', 1),
+    ('로컬 폴더에 저장해 줘', 0), ('로컬 드라이브에 저장', 0), ('업로드는 절대 하지 마', 0),
+    ('Drive에 저장하지 마', 0), ('외부 공유 없이 로컬에 저장', 0),
+    ('외부 공유 없이 공유 폴더에 저장', 0), ('Drive에 올리지 말아줘', 0), ('업로드하지 마', 0),
+])
+def test_routing_examples_storage(routing_examples, destination, count):
+    plan = routing_examples('결제 API 오류 분석하고 결과를 보고서로 작성해서 ' + destination)
+    analysis, doc = plan['tasks']
+    assert analysis['read_only'] and doc['depends_on'] == [analysis['id']]
+    assert len(plan['hub']['deliveries']) == count
+
+
+def test_routing_examples_document_only(routing_examples):
+    task = '결제 오류 수정 계획서 작성해 줘'
+    plan = routing_examples(task)
+    assert plan['category'] == 'document' and 'tasks' not in plan
+    assert routing_examples(task, '--category', 'development')['category'] == 'development'
+
+
+@pytest.mark.parametrize('formatting, count', [('각각 보고서', 2), ('통합 보고서 하나로', 1)])
+def test_routing_examples_report_dependencies(routing_examples, formatting, count):
+    plan = routing_examples(f'로그인 API 오류 수정하고 결제 모듈 장애 분석해 줘. {formatting} 작성해서 Drive에 올려 줘')
+    fix, analysis, *docs = plan['tasks']
+    assert not fix['read_only'] and analysis['read_only']
+    assert fix['depends_on'] == analysis['depends_on'] == []
+    assert len(docs) == count
+    ids = [fix['id'], analysis['id']]
+    assert [doc['depends_on'] for doc in docs] == ([ids] if count == 1 else [[key] for key in ids])
+    assert [d['depends_on'] for d in plan['hub']['deliveries']] == [[doc['id']] for doc in docs]
+
+
+def test_routing_examples_analysis_before_change(routing_examples):
+    plan = routing_examples('주문 API 변경 영향을 분석한 다음 주문 서비스 코드를 수정해 줘. 결과는 DOCX 보고서로 작성해 줘')
+    analysis, fix, doc = plan['tasks']
+    assert analysis['read_only'] and not fix['read_only']
+    assert fix['depends_on'] == [analysis['id']]
+    assert doc['depends_on'] == [analysis['id'], fix['id']] and 'officecli' in doc['skills']
+    assert not plan['hub']['deliveries']
+
+
+@pytest.mark.parametrize('task', [
+    '로그인 API 장애 원인 조사하고 보고서 작성해 줘. 업로드는 나중에 내가 할게',
+    '서비스 오류를 분석해 줘. 결과 보고서만 작성하고 공유는 내가 직접 할게',
+    '인증 API 장애 분석하고 보고서 작성해 줘. 전달은 제가 직접 하겠습니다',
+    '결제 모듈 오류 분석하고 보고서 작성해 줘. 제가 나중에 직접 업로드할게요',
+    '서버 오류 조사하고 보고서 작성해 줘. 업로드는 내가 직접 올릴게',
+])
+def test_routing_examples_user_delivery(routing_examples, task):
+    plan = routing_examples(task)
+    analysis, doc = plan['tasks']
+    assert analysis['read_only'] and doc['depends_on'] == [analysis['id']]
+    assert not plan['hub']['deliveries']
+
+
+def test_routing_examples_user_selected_folder(routing_examples):
+    plan = routing_examples('서버 오류 조사하고 보고서 작성해서 내가 지정한 폴더에 올려줘')
+    assert [d['depends_on'] for d in plan['hub']['deliveries']] == [[plan['tasks'][1]['id']]]
+
+
+def test_routing_examples_diagram_after_analysis(routing_examples, development):
+    folder = development.Path.home() / '.claude/skills/archify'
+    folder.mkdir()
+    (folder / 'SKILL.md').touch()
+    plan = routing_examples('백엔드 API 호출 구조 분석하고 구성도를 포함한 DOCX 문서 작성해 줘')
+    analysis, doc = plan['tasks']
+    assert analysis['category'] == 'development' and analysis['read_only']
+    assert doc['category'] == 'document' and doc['depends_on'] == [analysis['id']]
+    assert {'officecli', 'archify', 'chan-humanizer'} <= doc['skills'].keys()

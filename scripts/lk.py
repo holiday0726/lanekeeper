@@ -1311,7 +1311,7 @@ def main(argv=None, claude=run_claude, paseo=None):
             if a.action in ('init', 'sync'):
                 lk_skills.init(a.catalog, sync=a.action == 'sync')
             else:
-                print(json.dumps(lk_skills.plan(a, need_hub(a), a.management), ensure_ascii=False, indent=2))
+                print(json.dumps(lk_skills.plan(a, need_hub(a), a.management, preview=True), ensure_ascii=False, indent=2))
             return 0
         if a.cmd == 'verify':
             return verify(a, claude)
