@@ -1,0 +1,257 @@
+"""Session-local skill plans. No mutation of agent roots, settings or plugin caches."""
+import http.client
+import json
+import math
+import os
+from pathlib import Path
+import re
+import subprocess
+import shutil
+from types import SimpleNamespace
+
+NAME = re.compile(r'[a-zA-Z0-9][a-zA-Z0-9_.-]*')
+FLAG = '--disable-slash-commands'
+
+
+def parser(sub, spawn):
+    spawn.add_argument('--category', help='작업 세션 전용 스킬 묶음')
+    spawn.add_argument('--skill', action='append', default=[], help='개별 작업 스킬 (여러 번)')
+    spawn.add_argument('--task', help='로컬 임베딩으로 분류할 짧은 작업 요약')
+    hub = sub.add_parser('hub', help='관리 스킬만 안내하는 Claude 허브 시작')
+    hub.add_argument('--hub', default='')
+    skills = sub.add_parser('skills', help='세션별 스킬 설정과 배정 미리보기')
+    actions = skills.add_subparsers(dest='action', required=True)
+    init = actions.add_parser('init')
+    init.add_argument('--catalog', type=Path, help='신뢰하는 Skills Hub 저장소')
+    route = actions.add_parser('route')
+    route.add_argument('--hub', default='')
+    route.add_argument('--category')
+    route.add_argument('--skill', action='append', default=[])
+    route.add_argument('--task')
+    route.add_argument('--management', action='store_true')
+
+
+def location():
+    return Path.home() / '.lanekeeper' / 'skill-profiles.json'
+
+
+def load(file):
+    return json.loads(file.read_text(encoding='utf-8'))
+
+
+def init(catalog):
+    cfg = load(Path(__file__).with_name('skill-profiles.json'))
+    if catalog:
+        catalog = catalog.resolve(strict=True)
+        cfg['catalog'] = str(catalog)
+        routes = load(catalog / 'routes.json')
+        for file in sorted((catalog / 'bundles').glob('hub-*/SKILL.md')):
+            key = file.parent.name[4:]
+            if key == 'nipa' or not NAME.fullmatch(key):
+                continue
+            text = file.read_text(encoding='utf-8')
+            title = re.search(r'^# (.+)$', text, re.M)
+            rows = re.findall(r'^(?:기본|선택) 후보 — (.+)$', text, re.M)
+            members = [s for s in ' '.join(rows).split() if NAME.fullmatch(s)]
+            item = cfg['categories'].setdefault(key, {'description': title[1] if title else key})
+            item['description'] += ' ' + ' '.join(routes.get('@' + key, []))
+            cfg['keywords'].setdefault(key, []).extend(routes.get('@' + key, []))
+            item['skills'] = members
+            item['bundle'] = str(file)
+        for name, row in load(catalog / 'dependencies.json').items():
+            if row.get('requires'):
+                cfg['requires'][name] = row['requires']
+    path = location()
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with path.open('x', encoding='utf-8') as fp:
+        json.dump(cfg, fp, ensure_ascii=False, indent=2)
+    print(path)
+
+
+def embed(options, texts):
+    # Fixed loopback, no proxies or redirects. Only summaries and category labels.
+    client = http.client.HTTPConnection('127.0.0.1', int(options['port']), timeout=4)
+    try:
+        data = json.dumps({'model': options['model'], 'input': texts})
+        client.request('POST', '/v1/embeddings', data, {'Content-Type': 'application/json'})
+        response = client.getresponse()
+        if response.status != 200:
+            raise ValueError('embedding HTTP %d' % response.status)
+        rows = sorted(json.loads(response.read(4_000_000))['data'], key=lambda r: r['index'])
+    finally:
+        client.close()
+    if [r['index'] for r in rows] != list(range(len(texts))):
+        raise ValueError('임베딩 응답 개수 오류')
+    vectors = []
+    for row in rows:
+        v = row['embedding']
+        length = math.sqrt(sum(x*x for x in v))
+        if not length or not math.isfinite(length) or len(v) != options['dimension']:
+            raise ValueError('임베딩 벡터 또는 차원 오류')
+        vectors.append([x/length for x in v])
+    return vectors
+
+
+def classify(cfg, task):
+    keys = list(cfg['categories'])
+    opt = cfg['embedding']
+    if not task.strip() or len(task) > 1000:
+        raise ValueError('작업 요약은 1~1000자로 준다')
+    try:
+        q, *vectors = embed(opt, [task] + [cfg['categories'][k]['description'] for k in keys])
+    except (OSError, ValueError, TypeError, KeyError, http.client.HTTPException) as e:
+        raise ValueError('로컬 임베딩 실패. --category 를 직접 지정한다: %s' % e)
+    def score(key, vector):
+        similarity = sum(x*y for x, y in zip(q, vector))
+        lengths = [len(word) for word in cfg.get('keywords', {}).get(key, [])
+                   if word.lower() in task.lower()]
+        return similarity + (min(0.35, 0.17 + max(lengths) * 0.025) if lengths else 0)
+    ranked = sorted(((score(k, v), k) for k, v in zip(keys, vectors)), reverse=True)
+    if not ranked or ranked[0][0] < opt['threshold'] or (
+            len(ranked) > 1 and ranked[0][0] - ranked[1][0] < opt['margin']):
+        raise ValueError('분류 불확실. --category 를 직접 지정한다: ' +
+                         ', '.join('%s %.3f' % (k, s) for s, k in ranked[:3]))
+    return ranked[0][1]
+
+
+def skill_files(cfg, hub, management):
+    home = Path.home()
+    roots = [home / p / 'skills' for p in ('.claude', '.agents', '.codex')]
+    if management:
+        roots.insert(0, Path(hub) / '.claude' / 'skills')
+    files = {}
+    for root in roots:
+        for doc in sorted(root.glob('*/SKILL.md')):
+            if doc.is_file() and NAME.fullmatch(doc.parent.name):
+                files.setdefault(doc.parent.name, doc.resolve())
+    registry = home / '.claude/plugins/installed_plugins.json'
+    if registry.is_file() and not management:
+        for plugin, rows in load(registry)['plugins'].items():
+            if plugin.split('@')[0] == 'addy-skills':
+                continue
+            for row in rows:
+                if row['scope'] == 'user':
+                    for doc in sorted((Path(row['installPath']) / 'skills').glob('*/SKILL.md')):
+                        if doc.is_file() and NAME.fullmatch(doc.parent.name):
+                            files.setdefault(doc.parent.name, doc.resolve())
+    return files
+
+
+def graph_order(names, requires):
+    """GoS ranks only in-category candidates. Missing numpy never broadens the selection."""
+    from vendor.graph_of_skills import retrieval as gos
+    nodes = [SimpleNamespace(name=n) for n in names]
+    edges = [SimpleNamespace(source=n, target=d, weight=1.0, type='dependency')
+             for n in names for d in requires.get(n, []) if d in names]
+    if names[0].startswith('hub-'):
+        edges.extend(SimpleNamespace(source=names[0], target=n, weight=1.0, type='workflow')
+                     for n in names[1:])
+    transition, _ = gos.build_transition_matrix(nodes, edges)
+    scores = gos.personalized_pagerank(transition, gos.build_personalization(len(nodes), list(range(len(nodes)))))
+    return [names[i] for i in sorted(range(len(names)), key=lambda i: -scores[i])]
+
+
+def plan(a, hub, management=False):
+    path = location()
+    if not path.exists():
+        raise ValueError('먼저 lk skills init 으로 사용자 설정을 만든다')
+    cfg = load(path)
+    files = skill_files(cfg, hub, management)
+    if management and a and (a.skill or a.category or a.task):
+        raise ValueError('관리 세션에 작업 스킬을 지정할 수 없다')
+    deny = set(cfg.get('deny', [])) | {'humanizer'}
+    if management:
+        category, names = 'management', cfg['management']
+    elif a.skill:
+        if a.category or a.task:
+            raise ValueError('--skill 은 --category, --task 와 함께 쓰지 않는다')
+        category, names = 'individual', a.skill
+    else:
+        category = a.category or (classify(cfg, a.task) if a.task else None)
+        if category and category.startswith('@'):
+            category = category[1:]
+        if category not in cfg['categories']:
+            raise ValueError('--category, --skill 또는 --task 필요. 카테고리: ' + ', '.join(cfg['categories']))
+        item = cfg['categories'][category]
+        names = list(item['skills'])
+        bundle = 'hub-' + category
+        if item.get('bundle'):
+            files[bundle] = Path(item['bundle'])
+        if bundle in files:
+            names.insert(0, bundle)
+    if not management and set(names).intersection(cfg['management']):
+        raise ValueError('관리 스킬은 작업 세션에 배정할 수 없다')
+    if any(not NAME.fullmatch(n) for n in names):
+        raise ValueError('잘못된 스킬 이름')
+    chosen, missing = [], []
+    requires = cfg['requires'] if not management else {}
+
+    def visit(name, stack):
+        if name in stack:
+            raise ValueError('순환 의존성: ' + name)
+        if name in chosen:
+            return
+        if name in deny or name not in files or not files[name].is_file():
+            raise ValueError('미설치 또는 제외된 스킬: ' + name)
+        if not management and name in cfg['management']:
+            raise ValueError('관리 스킬 의존성: ' + name)
+        for dep in requires.get(name, []):
+            visit(dep, stack | {name})
+        chosen.append(name)
+
+    for n in names:
+        if n not in files or n in deny:
+            if not management and a.skill:
+                raise ValueError('미설치 또는 제외된 스킬: ' + n)
+            missing.append(n)
+            continue
+        visit(n, set())
+    if not management and any(k in chosen for k in ('scene-video', 'hub-scene-video')) and any(
+            k in chosen for k in ('hyperframes', 'hub-hyperframes')):
+        raise ValueError('scene-video 와 HyperFrames 는 별도 세션으로 배정한다')
+    if not management and not chosen:
+        raise ValueError('사용할 수 있는 작업 스킬이 없다: ' + category)
+    ranking = 'declared'
+    if not management and not a.skill and len(chosen) > 1:
+        try:
+            ordered = graph_order(chosen, requires)
+            chosen.clear()
+            for n in ordered:
+                visit(n, set())
+            ranking = 'gos'
+        except ImportError:
+            pass
+    if not management and len(chosen) > 6:
+        ranked = chosen.copy()
+        chosen.clear()
+        for n in ranked:
+            size = len(chosen)
+            visit(n, set())
+            if len(chosen) > 6:
+                del chosen[size:]
+        if not chosen or a.skill:
+            raise ValueError('한 세션의 스킬은 선행 스킬 포함 6개까지 지정한다')
+    return dict(category=category, skills={n: str(files[n]) for n in chosen}, missing=missing, ranking=ranking)
+
+
+def prompt(selection):
+    if selection['category'] == 'management':
+        role = ('You are the management hub. Delegate execution via lk spawn --category NAME or --task SUMMARY. '
+                'Use only management skills. Never load worker skill instructions here. '
+                'Pass --model before any separator. Do not use passthrough flags. '
+                'Call lk skills route --task SUMMARY for uncertain categories.')
+    else:
+        role = ('Wait for the hub assignment. Use only the listed skills for this session. '
+                'Read the matching bundle first, then only relevant SKILL.md files and prerequisites. '
+                'Do not use global discovery, shub show, or additional unlisted skills. '
+                'Respect scope and permissions. Report a missing prerequisite to the hub.')
+    if selection['category'] == 'web-design':
+        role += ' Use Claude Design or an existing Claude Design export. Report unavailable access.'
+    return role + '\n' + json.dumps(selection['skills'], ensure_ascii=False)
+
+
+def launch_hub(hub):
+    selection = plan(None, hub, management=True)
+    exe = shutil.which('claude') or 'claude'
+    return subprocess.call([exe, FLAG, '--append-system-prompt', prompt(selection)], cwd=hub,
+                           env=dict(os.environ, LANEKEEPER_ROUTED_HUB='1'))

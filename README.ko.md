@@ -14,6 +14,10 @@ Claude Code 세션 하나를 허브로 두고, 허브가 다른 세션들에 일
   <img alt="lanekeeper 구성도: 사용자가 허브 세션에 지시하고, 허브가 슈퍼바이저와 작업 세션에 배정합니다. 여러 번 주고받을 일은 사용자가 claude attach 로 작업 세션에 직접 들어갑니다. 허브는 허브 폴더에 기록하고 대시보드가 그 폴더를 읽습니다. 플러그인 훅 두 개가 대시보드 열기와 허브 폴더, 레인 쓰기 보호를 맡습니다." src="docs/images/ko/architecture-light.png" width="800">
 </picture>
 
+## 세션별 스킬 배정
+
+`lk skills init`으로 설정을 만들고 `lk hub`로 관리 지침만 받는 Claude 허브를 엽니다. 작업을 배정할 때 `lk spawn`에 `--category scene-video`, `--skill officecli`, `--task "작업 요약"` 중 하나를 추가합니다. [설정과 사용 예시](docs/session-skills.md)를 참고하세요.
+
 ## 무엇이 들어 있나
 
 | 구성 | 위치 | 하는 일 |

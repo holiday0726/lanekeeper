@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """lk: 작업 세션을 띄우고 닫는다. 허브와 슈퍼바이저가 claude --bg, claude rm 대신 쓴다(설정 예시가 그 둘을 deny 한다).
 
+  lk skills init [--catalog <Skills Hub>]
+  lk skills route --task <요약> | --category <분류> | --skill <이름> | --management
+  lk hub [--hub <허브>]
   lk spawn --name task-T<YYYYMMDD>-<NN>-<주제> --cwd <저장소> [--engine claude|codex|antigravity] [--model <id>]
-           [--effort high] [--verify "<명령>"]... [--scope <경로>]... [--read-only] [--hub <허브>]
+           [--category <분류> | --skill <이름> | --task <요약>] [--effort high] [--verify "<명령>"]... [--scope <경로>]... [--read-only] [--hub <허브>]
            [-- <claude 나 paseo run 인자>...]
   lk spawn --resident <agents.json resident 이름> [--cwd <폴더>] [--effort high] [--hub <허브>] [-- <claude 인자>...]
   lk verify <T-YYYYMMDD-NN 또는 작업 세션 이름> [--session <이름 또는 id>] [--hub <허브>]
@@ -85,6 +88,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, 'hooks'))
 sys.path.insert(0, os.path.join(ROOT, 'dashboard'))
 from hubpath import native, task_name  # noqa: E402
+import lk_skills
 import server  # noqa: E402  claude_tokens, transcript_path, claude_scan, merge_messages, BG_OUT
 
 MAX_TASKS = 8
@@ -373,9 +377,17 @@ def spawn(a, extra, claude, paseo):
         raise Refuse('--engine 은 %s 중 하나다. 받은 값: %s' % (', '.join(ENGINES), a.engine))
     if bool(a.name) == bool(a.resident):
         raise Refuse('--name(작업 세션)이나 --resident(상주 세션) 중 하나만 준다')
+    routed = bool(a.category or a.skill or a.task is not None)
+    if routed and (a.resident or a.engine != 'claude'):
+        raise Refuse('세션별 스킬 격리는 Claude 작업 세션에서만 지원한다')
     if a.resident:
         if a.engine != 'claude':
             raise Refuse('상주 세션(--resident)은 claude 엔진으로만 띄운다. --engine %s 는 작업 세션(--name)에 준다' % a.engine)
+        if os.environ.get('LANEKEEPER_ROUTED_HUB') == '1':
+            if extra:
+                raise Refuse('관리 세션은 -- 뒤 인자를 받지 않는다')
+            management = lk_skills.plan(None, need_hub(a), management=True)
+            extra = [lk_skills.FLAG, '--append-system-prompt', lk_skills.prompt(management)]
         return spawn_resident(a, extra, claude)
     if a.engine == 'antigravity' and a.effort:
         raise Refuse('antigravity 에는 thinking 단계가 없다. --effort 대신 모델 id 로 고른다(예: --model gemini-4-neon-xhigh)')
@@ -390,6 +402,14 @@ def spawn(a, extra, claude, paseo):
     if not os.path.isdir(cwd):
         raise Refuse('폴더가 없다: ' + cwd)
     limits = write_limits(a, cwd)
+    selection = None
+    if routed or os.environ.get('LANEKEEPER_ROUTED_HUB') == '1':
+        if extra or a.engine != 'claude':
+            raise Refuse('격리된 작업 세션은 Claude만 지원하며 -- 뒤 인자를 받지 않는다')
+        selection = lk_skills.plan(a, hub)
+        if selection['missing']:
+            print('lk: 미설치 또는 제외된 후보: ' + ', '.join(selection['missing']), file=sys.stderr)
+        extra = [lk_skills.FLAG, '--append-system-prompt', lk_skills.prompt(selection)]
     rows = agents(claude)
     # 끝난 Paseo 세션은 claude agents --json 이 done 을 빼듯 뺀다. lk close 는 이 행도 찾아야 하니 paseo_rows 에서 빼지 않는다
     prow = [r for r in paseo_rows(paseo, need=a.engine != 'claude') if r.get('status') not in PASEO_FINISHED]
@@ -414,6 +434,8 @@ def spawn(a, extra, claude, paseo):
         sess = spawn_paseo(a, extra, paseo, cwd)
     sess.setdefault('cwd', cwd)
     sess.setdefault('git_at_spawn', base)
+    if selection:
+        sess['skill_profile'] = {'category': selection['category'], 'skills': list(selection['skills'])}
     sess.update(limits)
     sess.update({'spawned_at': iso(time.time()), 'by': caller(rows)})
     if limits and not sess.get('id'):
@@ -1114,6 +1136,7 @@ def main(argv=None, claude=run_claude, paseo=None):
                     help='이 세션이 쓸 수 있는 경로(여러 번). 상대 경로는 --cwd 기준. 밖은 lane_guard 훅이 막는다(claude 엔진만)')
     sp.add_argument('--read-only', action='store_true', help='이 세션의 쓰기를 모두 lane_guard 훅이 막는다(claude 엔진만)')
     sp.add_argument('--hub', default='', help='허브 폴더')
+    lk_skills.parser(sub, sp)
     cp = sub.add_parser('close', help='기록을 남기고 닫는다. claude 는 claude stop, rm. Paseo 세션은 paseo stop, archive')
     cp.add_argument('key', metavar='이름|id')
     cp.add_argument('--hub', default='', help='허브 폴더')
@@ -1128,12 +1151,23 @@ def main(argv=None, claude=run_claude, paseo=None):
             return spawn(a, extra, claude, paseo)
         if extra:
             raise Refuse('lk %s 는 -- 뒤 인자를 받지 않는다' % a.cmd)
+        if a.cmd == 'hub':
+            return lk_skills.launch_hub(need_hub(a))
+        if a.cmd == 'skills':
+            if a.action == 'init':
+                lk_skills.init(a.catalog)
+            else:
+                print(json.dumps(lk_skills.plan(a, need_hub(a), a.management), ensure_ascii=False, indent=2))
+            return 0
         if a.cmd == 'verify':
             return verify(a, claude)
         return close(a, claude, paseo)
     except (Refuse, Fail) as e:
         print('lk: ' + str(e), file=sys.stderr)
         return e.code
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        print('lk: ' + str(e), file=sys.stderr)
+        return 2
 
 
 if __name__ == '__main__':
