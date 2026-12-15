@@ -52,7 +52,7 @@ print(json.dumps(dict(type='turn.completed',usage=dict(input_tokens=10))))
             time.sleep(.1)
         pytest.fail('no Codex result')
 
-    run('spawn', '--name', name, '--cwd', str(repo), '--category', 'document', '--message', 'first')
+    run('spawn', '--name', name, '--cwd', str(repo), '--category', 'document', '--task', 'PPTX', '--message', 'first')
     initial = idle()
     run('send', name, 'second')
     assert idle()['thread_id'] == initial['thread_id']

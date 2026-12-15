@@ -38,7 +38,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from setup_hub import (BASE, LANES, REPO, at, config_dir, lanes_seed, load, merge_user_settings, native, put,  # noqa: E402
                        say, slash, sources)
 
-MANAGED = {'CLAUDE.md', 'COORDINATION.md', '.claude/settings.json', 'supervisor.settings.json'}
+MANAGED = {'AGENTS.md', 'CLAUDE.md', 'COORDINATION.md', '.claude/settings.json', 'supervisor.settings.json'}
 STATE = '.lanekeeper'
 MANUAL = ('addkeys', 'conflict', 'unknown')
 

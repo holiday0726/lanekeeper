@@ -3,7 +3,9 @@
 ## 0.11.0 (2026-12-15)
 
 - Start a management session with `lk hub` or `lk hub --engine codex`. Preview worker skills with `lk skills route` and select them with `--category`, `--skill` or `--task`.
-- Set the model, effort and instructions for each group in `~/.lanekeeper/groups/`. Document work and groups containing scene-video require Codex.
+- Set the model, effort and instructions for each group in `~/.lanekeeper/groups/`. Korean prose supports Codex and Antigravity. Groups containing scene-video always use Codex.
+- Route required and conditional skills separately. Preview the selection with `lk skills explain` and refresh the catalog with `lk skills sync`.
+- Bind checks to session IDs and enforce the Codex concurrency limit on resume. Add `lk doctor`, `lk list`, `lk wait`, `lk recover`, `lk usage` and dashboard tracking for direct workers.
 - `lk spawn --engine codex` now starts Codex CLI directly. Use `lk status`, `lk send` and `lk close` to manage the thread. Existing Paseo callers must switch to `--engine paseo-codex`.
 - Direct Codex workers support `--read-only` and reject Claude's `--scope`. See the [usage guide](README.md#start-with-codex) or [한국어 사용법](README.ko.md#codex로-시작하기).
 

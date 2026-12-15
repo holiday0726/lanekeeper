@@ -2,7 +2,7 @@
 
 English | [한국어](README.ko.md)
 
-LaneKeeper lets one hub delegate work to Claude Code and Codex. Ask the hub to edit a proposal and check its tables, for example, and it can start a Codex session with the `document` group. Only that session receives the paths to `chan-humanizer` and `officecli`.
+LaneKeeper lets one hub delegate work to Claude Code and Codex. Ask the hub to edit a DOCX proposal and check its tables, for example, and it can start a Codex session with the `document` group. Only that session receives the paths to `chan-humanizer` and `officecli`.
 
 [Start with Codex](#start-with-codex) | [Choose skills](#choose-skills-for-a-session) | [Install the Claude Code plugin](#quick-start) | [Dashboard](#dashboard)
 
@@ -46,16 +46,17 @@ Wait for `idle` again, then run `lk close "$name"`. Codex keeps the transcript. 
 To delegate in plain language, run `lk hub --engine codex` in the same terminal. For a Claude hub, use `lk hub`. Both hubs receive only management skills. When starting a worker, select a group, name a skill or describe the task. Preview the model and skill paths with one of these commands before starting a session.
 
 ```sh
-lk skills route --category document
+lk skills explain --category document --engine antigravity
+lk skills explain --category document --task "PPTX"
 lk skills route --skill officecli
 lk skills route --task "Edit the wording of a proposal"
 ```
 
-`--category` and `--skill` work without an embedding server. `--task` sends the routing summary and group descriptions to a local embedding server. The default is `bge-m3-ko` at `127.0.0.1:8765`. If the result is ambiguous, specify a category. Pass the actual Codex assignment with `--message`.
+`--category` and `--skill` work without an embedding server. With a category, `--task` selects skills locally. Without a category, it sends the routing summary and group descriptions to a local embedding server. The default is `bge-m3-ko` at `127.0.0.1:8765`. If the result is ambiguous, specify a category. Pass the actual Codex assignment with `--message`.
 
 | Group | Default engine | What the worker does |
 |---|---|---|
-| [document](scripts/groups/document.json) | Codex only | Edit prose with `chan-humanizer` and check Office files with `officecli`. |
+| [document](scripts/groups/document.json) | Codex by default, Antigravity for Korean prose | Edit prose with `chan-humanizer` and check Office files with `officecli`. |
 | [scene-video](scripts/groups/scene-video.json) | Codex only | Render scenes with `scene-video` and use `officecli` for PPTX and PPSX exports. |
 | [hyperframes](scripts/groups/hyperframes.json) | Claude | Render HTML video in a separate session from `scene-video`. |
 | [web-design](scripts/groups/web-design.json) | Claude | Use Claude Design or an existing Claude Design export. |
@@ -67,7 +68,16 @@ lk spawn --name task-T20261215-02-doc --cwd "$PWD" --category document \
   --read-only --message "Suggest edits for three awkward sentences in README.md."
 ```
 
-The [default profile](scripts/skill-profiles.json) lists seven groups. To customize them, run `lk skills init` once and edit `model`, `effort` or `instructions` in a file such as `~/.lanekeeper/groups/document.json`. Changes apply to new sessions. To import groups from a trusted Skills Hub checkout, use `lk skills init --catalog /path/to/skills-hub` on the first run. The command preserves existing settings.
+For Korean prose, you can choose Antigravity. This uses the existing Paseo integration with full access. Use Codex for tasks that require read access only or Office file creation.
+
+```sh
+lk spawn --name task-T20261215-04-prose --cwd "$PWD" --category document \
+  --engine antigravity --message "README.ko.md의 첫 문단을 다듬어 답변으로 보여 줘."
+```
+
+Use `lk doctor` to check prerequisites and `lk list` to find sessions. For Codex, `lk wait "$name" --timeout 300` leaves the job running on timeout. If the process has exited but the job still appears active, run `lk recover "$name"`. Use `lk usage` for verification results and token counts from closed sessions.
+
+The [default profile](scripts/skill-profiles.json) lists seven groups. To customize them, run `lk skills init` once and edit `model`, `effort` or `instructions` in a file such as `~/.lanekeeper/groups/document.json`. Changes apply to new sessions. To import groups from a trusted Skills Hub checkout, use `lk skills init --catalog /path/to/skills-hub` on the first run. Use `lk skills sync` for later imports. It preserves your group JSON files.
 
 Skill selection controls which instructions reach the session. It leaves installed files and other sessions alone. Set write permissions separately with [session commands](#session-commands-lk). [Configuration and dependencies in Korean](docs/session-skills.md)
 
@@ -392,7 +402,7 @@ bin/              lk
 hooks/            hooks.json, open_dashboard.py, lane_guard.py, hubpath.py
 scripts/          lk.py, lk_codex.py, lk_skills.py, groups/, skill-profiles.json, setup_hub.py, update_hub.py, lane_deny.py
 skills/           setup/, update/
-templates/hub/    CLAUDE.md, COORDINATION.md, STATUS.md, agents.json, lanes.json, decisions.json, dev-occupancy.json
+templates/hub/    AGENTS.md, CLAUDE.md, COORDINATION.md, STATUS.md, agents.json, lanes.json, decisions.json, dev-occupancy.json
 tests/            tests for the hooks and the install and update scripts
 ```
 

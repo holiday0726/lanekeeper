@@ -24,16 +24,18 @@ def parser(sub, spawn):
     lk_codex.parser(sub, spawn)
     skills = sub.add_parser('skills', help='세션별 스킬 설정과 배정 미리보기')
     actions = skills.add_subparsers(dest='action', required=True)
-    init = actions.add_parser('init')
-    init.add_argument('--catalog', type=Path, help='신뢰하는 Skills Hub 저장소')
-    route = actions.add_parser('route')
+    for action in ('init', 'sync'):
+        init = actions.add_parser(action)
+        init.add_argument('--catalog', type=Path, help='신뢰하는 Skills Hub 저장소')
+    route = actions.add_parser('route', aliases=['explain'])
     route.add_argument('--hub', default='')
     route.add_argument('--category')
-    route.add_argument('--engine', choices=['claude', 'codex'])
+    route.add_argument('--engine', choices=['claude', 'codex', 'antigravity'])
     route.add_argument('--model')
     route.add_argument('--effort')
     route.add_argument('--skill', action='append', default=[])
     route.add_argument('--task')
+    route.add_argument('--cwd', help='프로젝트 단서 확인용 폴더')
     route.add_argument('--management', action='store_true')
 
 
@@ -45,7 +47,11 @@ def load(file):
     return json.loads(file.read_text(encoding='utf-8'))
 
 
-def init(catalog):
+def init(catalog, sync=False):
+    path = location()
+    current = load(path) if sync and path.exists() else {}
+    if not catalog and current.get('catalog'):
+        catalog = Path(current['catalog'])
     cfg = load(Path(__file__).with_name('skill-profiles.json'))
     if catalog:
         catalog = catalog.resolve(strict=True)
@@ -57,20 +63,38 @@ def init(catalog):
                 continue
             text = file.read_text(encoding='utf-8')
             title = re.search(r'^# (.+)$', text, re.M)
-            rows = re.findall(r'^(?:기본|선택) 후보 — (.+)$', text, re.M)
+            rows = re.findall(r'^기본 후보 — (.+)$', text, re.M)
+            optional = re.findall(r'^선택 후보 — (.+)$', text, re.M)
             members = [s for s in ' '.join(rows).split() if NAME.fullmatch(s)]
             item = cfg['categories'].setdefault(key, {'description': title[1] if title else key})
             item['description'] += ' ' + ' '.join(routes.get('@' + key, []))
             cfg['keywords'].setdefault(key, []).extend(routes.get('@' + key, []))
             item['skills'] = members
+            item['optional'] = [n for row in optional for n in row.split() if NAME.fullmatch(n)]
             item['bundle'] = str(file)
         for name, row in load(catalog / 'dependencies.json').items():
             if row.get('requires'):
                 cfg['requires'][name] = row['requires']
     path = location()
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    with path.open('x', encoding='utf-8') as fp:
-        json.dump(cfg, fp, ensure_ascii=False, indent=2)
+    if sync:
+        # Preserve custom categories and settings. Replace only imported bundles.
+        for key in ('categories', 'requires', 'keywords'):
+            for name, value in current.get(key, {}).items():
+                if key == 'categories' and name in cfg[key] and cfg[key][name].get('bundle'):
+                    continue
+                if key == 'keywords':
+                    value = list(dict.fromkeys(value + cfg[key].get(name, [])))
+                if key == 'requires':
+                    value = list(dict.fromkeys(value + cfg[key].get(name, [])))
+                cfg[key][name] = value
+        for key in ('embedding', 'management', 'deny'):
+            if key in current:
+                cfg[key] = current[key]
+        lk_codex.save(path, cfg)
+    else:
+        with path.open('x', encoding='utf-8') as fp:
+            json.dump(cfg, fp, ensure_ascii=False, indent=2)
     groups = path.parent / 'groups'
     groups.mkdir(exist_ok=True)
     for name in cfg['categories']:
@@ -85,24 +109,31 @@ def init(catalog):
 def group_defaults(name):
     if not NAME.fullmatch(name):
         raise ValueError('잘못된 묶음 이름')
-    for root in (location().parent, Path(__file__).parent):
+    cfg = {'engine': 'claude', 'model': '', 'effort': 'high', 'instructions': ''}
+    for root in (Path(__file__).parent, location().parent):
         path = root / 'groups' / (name + '.json')
         if path.is_file():
-            return load(path)
-    return {'engine': 'claude', 'model': '', 'effort': 'high', 'instructions': ''}
+            cfg.update(load(path))
+    return cfg
 
 
 def defaults(a, category, members):
     cfg = group_defaults(category)
-    locked = category in ('document', 'scene-video') or bool(
-        set(members).intersection({'scene-video', 'hub-scene-video', 'hub-document'}))
-    if category == 'individual' and 'officecli' in members:
-        locked = True
-    preferred = 'codex' if locked else cfg['engine']
+    scene = category == 'scene-video' or bool({'scene-video', 'hub-scene-video'} & set(members))
+    document = category == 'document' or 'hub-document' in members
+    office = 'officecli' in members and (document or category == 'individual')
+    preferred = 'codex' if scene or office else cfg['engine']
+    allowed = {'codex'} if scene or office else (
+        {'codex', 'antigravity'} if document else {'claude', 'codex'})
+    allowed.intersection_update(cfg.get('allowed_engines', allowed))
     engine = getattr(a, 'engine', None) or preferred
-    if engine not in ('claude', 'codex') or (locked and engine != 'codex') or engine not in cfg.get(
-            'allowed_engines', ['claude', 'codex']):
-        raise ValueError('%s 묶음은 %s 엔진만 허용한다' % (category, preferred))
+    if engine not in allowed:
+        raise ValueError('%s 허용 엔진: %s' % (category, ', '.join(sorted(allowed)) or '설정 충돌'))
+    if engine == 'antigravity':
+        if getattr(a, 'effort', None):
+            raise ValueError('antigravity는 --effort 대신 --model을 사용한다')
+        return dict(engine=engine, model=getattr(a, 'model', '') or cfg.get('antigravity_model', ''),
+                    effort=None, instructions=cfg.get('instructions', '') + ' 한국어 본문만 작성한다. Office 출력은 Codex에 맡긴다.')
     model = getattr(a, 'model', '') or (cfg.get('model') if engine == cfg['engine'] else '')
     return dict(engine=engine, model=model or ('gpt-6.3-astra' if engine == 'codex' else ''),
                 effort=getattr(a, 'effort', None) or cfg.get('effort') or 'high',
@@ -133,11 +164,16 @@ def embed(options, texts):
     return vectors
 
 
-def classify(cfg, task):
+def classify(cfg, task, cwd=None):
+    # Only inspect filenames in the assigned directory. Explicit categories always win.
+    if cwd and (Path(cwd) / 'storyboard.md').is_file() and (
+            (Path(cwd) / 'tools/scene.py').is_file() or (Path(cwd) / 'scene.py').is_file()):
+        if re.search(r'장면|효과음|입수음|\bS[0-9]+|렌더', task, re.I) and not re.search(
+                r'hyperframes|html 영상', task, re.I) and 'scene-video' in cfg['categories']:
+            return 'scene-video'
+
     keys = list(cfg['categories'])
     opt = cfg['embedding']
-    if not task.strip() or len(task) > 1000:
-        raise ValueError('작업 요약은 1~1000자로 준다')
     try:
         q, *vectors = embed(opt, [task] + [cfg['categories'][k]['description'] for k in keys])
     except (OSError, ValueError, TypeError, KeyError, http.client.HTTPException) as e:
@@ -165,6 +201,8 @@ def skill_files(cfg, hub, management):
         for doc in sorted(root.glob('*/SKILL.md')):
             if doc.is_file() and NAME.fullmatch(doc.parent.name):
                 files.setdefault(doc.parent.name, doc.resolve())
+    if management:
+        files.setdefault('hub-sessions', Path(__file__).parent / 'management/hub-sessions/SKILL.md')
     registry = home / '.claude/plugins/installed_plugins.json'
     if registry.is_file() and not management:
         for plugin, rows in load(registry)['plugins'].items():
@@ -178,7 +216,7 @@ def skill_files(cfg, hub, management):
     return files
 
 
-def graph_order(names, requires):
+def graph_order(names, requires, weights):
     """GoS ranks only in-category candidates. Missing numpy never broadens the selection."""
     from vendor.graph_of_skills import retrieval as gos
     nodes = [SimpleNamespace(name=n) for n in names]
@@ -188,7 +226,8 @@ def graph_order(names, requires):
         edges.extend(SimpleNamespace(source=names[0], target=n, weight=1.0, type='workflow')
                      for n in names[1:])
     transition, _ = gos.build_transition_matrix(nodes, edges)
-    scores = gos.personalized_pagerank(transition, gos.build_personalization(len(nodes), list(range(len(nodes)))))
+    scores = gos.personalized_pagerank(transition, gos.build_personalization(
+        len(nodes), list(range(len(nodes))), [weights.get(n, 1.) for n in names]))
     return [names[i] for i in sorted(range(len(names)), key=lambda i: -scores[i])]
 
 
@@ -196,23 +235,50 @@ def plan(a, hub, management=False):
     path = location()
     cfg = load(path if path.exists() else Path(__file__).with_name('skill-profiles.json'))
     files = skill_files(cfg, hub, management)
+    summary = getattr(a, 'task', None)
+    if summary is not None and (not summary.strip() or len(summary) > 1000):
+        raise ValueError('작업 요약은 1~1000자로 준다')
+    required, weights = set(), {}
+    selection = 'management'
     if management and any(getattr(a, k, None) for k in ('skill', 'category', 'task')):
         raise ValueError('관리 세션에 작업 스킬을 지정할 수 없다')
     deny = set(cfg.get('deny', [])) | {'humanizer'}
     if management:
         category, names = 'management', cfg['management']
+        if not names:
+            raise ValueError('관리 스킬을 하나 이상 지정한다')
+        required.update(names)
     elif a.skill:
         if a.category or a.task:
             raise ValueError('--skill 은 --category, --task 와 함께 쓰지 않는다')
         category, names = 'individual', a.skill
+        selection = 'skill'
     else:
-        category = a.category or (classify(cfg, a.task) if a.task else None)
+        category = a.category or (classify(cfg, a.task, getattr(a, 'cwd', None)) if a.task else None)
         if category and category.startswith('@'):
             category = category[1:]
         if category not in cfg['categories']:
             raise ValueError('--category, --skill 또는 --task 필요. 카테고리: ' + ', '.join(cfg['categories']))
         item = cfg['categories'][category]
-        names = list(item['skills'])
+        selection = 'category' if a.category else 'task'
+        policy = group_defaults(category)
+        required.update(policy.get('required', []))
+        conditional = policy.get('conditional', {})
+        names = [n for n in item['skills'] if n not in conditional]
+        names.extend(sorted(required - set(names)))
+        hint = summary or getattr(a, 'message', None) or ''
+        for n, words in conditional.items():
+            hits = [w for w in words if w.casefold() in hint.casefold()]
+            if hits:
+                names.append(n)
+                required.add(n)
+                weights[n] = 2. + max(map(len, hits))
+        for n in item.get('optional', []):
+            if n not in names and n not in conditional and n.casefold() in hint.casefold():
+                names.append(n)
+                weights[n] = 3.
+        if not names:
+            raise ValueError('작업 스킬이 없는 묶음: ' + category)
         bundle = 'hub-' + category
         if item.get('bundle'):
             files[bundle] = Path(item['bundle'])
@@ -239,8 +305,8 @@ def plan(a, hub, management=False):
         chosen.append(name)
 
     for n in names:
-        if n not in files or n in deny:
-            if not management and a.skill:
+        if n not in files or n in deny or not files[n].is_file():
+            if n in required or (not management and a.skill):
                 raise ValueError('미설치 또는 제외된 스킬: ' + n)
             missing.append(n)
             continue
@@ -248,13 +314,16 @@ def plan(a, hub, management=False):
     if not management and any(k in chosen for k in ('scene-video', 'hub-scene-video')) and any(
             k in chosen for k in ('hyperframes', 'hub-hyperframes')):
         raise ValueError('scene-video 와 HyperFrames 는 별도 세션으로 배정한다')
-    if not management and not chosen:
+    if not management and (not chosen or all(n.startswith('hub-') for n in chosen)):
         raise ValueError('사용할 수 있는 작업 스킬이 없다: ' + category)
-    profile = defaults(a, category, list(names) + chosen)
+    members = list(names) + chosen
+    if not management and not a.skill:
+        members += [n for n in item['skills'] + item.get('optional', []) if n in ('scene-video', 'hub-scene-video')]
+    profile = defaults(a, category, members)
     ranking = 'declared'
     if not management and not a.skill and len(chosen) > 1:
         try:
-            ordered = graph_order(chosen, requires)
+            ordered = graph_order(chosen, requires, weights)
             chosen.clear()
             for n in ordered:
                 visit(n, set())
@@ -265,13 +334,17 @@ def plan(a, hub, management=False):
         ranked = chosen.copy()
         chosen.clear()
         for n in ranked:
+            if n in required or n.startswith('hub-'):
+                visit(n, set())
+        for n in ranked:
             size = len(chosen)
             visit(n, set())
             if len(chosen) > 6:
                 del chosen[size:]
-        if not chosen or a.skill:
+        if len(chosen) > 6 or not chosen or a.skill:
             raise ValueError('한 세션의 스킬은 선행 스킬 포함 6개까지 지정한다')
-    return dict(category=category, skills={n: str(files[n]) for n in chosen}, missing=missing, ranking=ranking, **profile)
+    return dict(category=category, skills={n: str(files[n]) for n in chosen}, missing=missing, ranking=ranking,
+                selection=selection, required=sorted(required), matched=sorted(weights), **profile)
 
 
 def prompt(selection):
@@ -286,9 +359,15 @@ def prompt(selection):
                 'Do not use global discovery, shub show, or additional unlisted skills. '
                 'Respect scope and permissions. Report a missing prerequisite to the hub.')
     if selection['category'] == 'management':
-        role += ' For Codex use lk status and lk send. Do not use Paseo. Pass --message for the first assignment.'
+        role += ' Read hub-sessions first. For Codex use lk spawn --message, lk wait and lk send directly. Never use Paseo for Codex. Korean document prose may use --engine antigravity.'
+    if 'officecli' in selection['skills']:
+        role += ' Use OfficeCLI for Office files. Check tables, page breaks and editability.'
     if selection['category'] == 'web-design':
         role += ' Use Claude Design or an existing Claude Design export. Report unavailable access.'
+    if selection['engine'] == 'antigravity' and selection['category'] != 'management':
+        role = role.replace('Wait for the hub assignment. ', '')
+    if selection['category'] != 'management':
+        role += ' The path list overrides bundle discovery instructions and optional candidates.'
     return role + '\n' + selection['instructions'] + '\n' + json.dumps(selection['skills'], ensure_ascii=False)
 
 
@@ -302,3 +381,28 @@ def launch_hub(hub, a):
     else:
         args = [shutil.which('claude') or 'claude', FLAG, '--append-system-prompt', prompt(selection)]
     return subprocess.call(args, cwd=hub, env=env)
+
+
+def doctor(hub):
+    cfg = load(location() if location().exists() else Path(__file__).with_name('skill-profiles.json'))
+    files = skill_files(cfg, hub, False)
+    checks = {'cli': {k: shutil.which(k) for k in ('codex', 'claude', 'paseo', 'agy', 'officecli')},
+              'groups': {}, 'management': plan(None, hub, True)['skills']}
+    for name, item in cfg['categories'].items():
+        policy = group_defaults(name)
+        checks['groups'][name] = {
+            'missing_required': sorted(set(policy.get('required', [])) - files.keys()),
+            'missing_conditional': sorted(set(policy.get('conditional', {})) - files.keys())}
+    if checks['cli']['codex']:
+        try:
+            checks['codex_login'] = subprocess.run(['codex', 'login', 'status'], stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5).returncode == 0
+        except (OSError, subprocess.TimeoutExpired):
+            checks['codex_login'] = None
+    try:
+        embed(cfg['embedding'], ['lanekeeper'])
+        checks['embedding'] = True
+    except (OSError, ValueError, TypeError, KeyError, http.client.HTTPException):
+        checks['embedding'] = False
+    print(json.dumps(checks, ensure_ascii=False, indent=2))
+    return 0

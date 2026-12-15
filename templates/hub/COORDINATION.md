@@ -27,7 +27,7 @@
 - 이 표의 소유 경로는 허브 폴더 `lanes.json` 에도 같게 적는다. lanekeeper 훅이 그것을 읽어 다른 레인 경로 쓰기를 막고, 대시보드가 세션 폴더로 레인을 정한다. 표를 고치면 `lanes.json` 도 사용자 확인을 받아 고친다.
 - 허브 폴더는 허브만 쓴다. 다른 세션의 Edit/Write 는 lanekeeper 플러그인 훅이 막으니, 바꿀 내용은 허브에 보고한다.
 - 한 작업 트리에 세션이 여럿이어도 바로 나누지 않는다. 같은 파일을 같이 고치게 될 때 나눈다.
-- 허브가 `lk spawn` 으로 띄운 세션은 스스로 `<저장소>/.claude/worktrees/` 아래로 옮겨 가니 그대로 둔다.
+- 허브가 `lk spawn` 으로 띄운 Claude 세션은 스스로 `<저장소>/.claude/worktrees/` 아래로 옮겨 가니 그대로 둔다.
 - 각 저장소 `CLAUDE.md` 의 금지 규칙은 소유 레인이 지키고, 허브는 배정할 때 다시 알려 준다.
 
 ## 3. 인터페이스
@@ -57,6 +57,17 @@
 
 ## 5. 배정과 보고
 
+### 엔진과 스킬 선택
+
+- 관리 허브에서는 hub-sessions만 읽는다. `lk skills explain --category <묶음> --task "작업 요약"`으로 경로와 모델을 확인한다. 카테고리를 모르면 `--task`만 주고, 스킬 하나를 고르면 `--skill`을 쓴다.
+- 한국어 문서는 `document`로 연다. 본문은 기본 Codex와 선택한 Antigravity 모두 가능하다. Office 파일 제작과 검수는 Codex가 맡는다. scene-video가 포함된 묶음은 Codex 전용이다. HyperFrames는 별도 세션에서 실행한다.
+- Codex는 Paseo를 거치지 않는다. `lk spawn --name task-TYYYYMMDD-NN-topic --cwd <작업폴더> --category document --task "요약" --message - < assignment.md`로 배정한다. `lk wait <이름>`의 시간 초과는 실패를 뜻하지 않는다. `lk status <이름>`으로 확인하고 idle이면 `lk send <이름> - < followup.md`로 이어간다.
+- Antigravity는 위 문서 명령에 `--engine antigravity`를 붙인다. 첫 요청은 `--message`로 보내고 이후에는 해당 Paseo 세션을 사용한다. 쓰기 제한이 필요하면 Codex를 사용한다.
+- Codex 쓰기 작업은 허브가 준비한 worktree를 `--cwd`로 지정한다. 읽기만 하면 `--read-only`를 쓴다. Claude는 `--scope` 또는 `--read-only`로 범위를 정하고 SendMessage로 배정한다.
+- 보고 후 `lk verify <T> --session <ID>`로 해당 세션의 검증 명령을 실행하고 결과를 기록한다. 검증되지 않은 상태와 완료 보고를 구분한다. `lk close <ID>`로 닫는다.
+
+### Claude 세션 간 연락
+
 통로는 Claude 세션 사이의 `SendMessage` 다. 세션 이름이 주소이고, 어느 이름이 어느 레인인지는 `STATUS.md` 세션 표, 상주 세션은 `agents.json`, 일회성 세션은 세션 폴더와 `lanes.json` 이 정한다.
 
 - 사용자 설정 `crossSessionInbound: accept` 가 있으면 메시지가 권한 모드와 관계없이 바로 전달된다.
@@ -82,10 +93,10 @@ STOP WHEN: 끝나는 조건과, 멈추고 보고할 조건(막힘, 범위 밖이
 
 - 다섯 칸(TASK, DELIVERABLE, SCOPE, VERIFY, STOP WHEN)과 머리말 두 문장은 고정이다. 칸을 비우지 않는다. 없으면 "없음" 이라고 쓴다.
 - "사용자 원문" 은 사용자가 한 말 그대로다. "허브 해석" 은 허브가 덧붙인 것(선택지 이름, 요약, 권고)이다. 레인은 둘이 어긋나 보이면 일을 시작하기 전에 허브에 되묻는다.
-- SCOPE 의 쓰기 경로는 띄울 때 `lk spawn --scope <경로>` 로도 준다. 읽기만 하는 배정(검토, 조사)은 `--read-only` 로 띄운다. lanekeeper 훅이 그 밖의 쓰기를 막는다(Claude 세션만. Codex, Antigravity 세션은 이 칸 글로만 지킨다).
-- VERIFY 의 명령은 `lk spawn --verify` 에 같게 준다. 허브는 보고를 받으면 `lk verify <T>` 로 세션이 일한 곳에서 다시 돌린다.
+- Claude 쓰기 작업은 SCOPE 경로마다 `--scope`를 지정한다. Codex에는 이 옵션을 주지 않는다.
+- VERIFY 의 명령은 `lk spawn --verify` 에 같게 준다. 허브는 보고를 받으면 `lk verify <T> --session <ID>` 로 세션이 일한 곳에서 다시 돌린다.
 - STOP WHEN 의 멈출 조건에 걸리면 레인은 하던 갈래를 멈추고 "막힘" 으로 보고한다. 끝나지 않은 일을 "끝" 으로 보고하지 않는다.
-- 사용자와 여러 번 주고받을 일(시안 다듬기 등)은 사용자가 레인 세션에 직접 들어와(`claude attach <이름>`) 이야기한다. 이때 사용자가 레인에 직접 한 말도 사용자 원문으로 친다. 보고에는 배정 뒤 사용자와 정한 것을 적는다.
+- Claude에서 사용자와 여러 번 주고받을 일(시안 다듬기 등)은 사용자가 레인 세션에 직접 들어와(`claude attach <이름>`) 이야기한다. 이때 사용자가 레인에 직접 한 말도 사용자 원문으로 친다. 보고에는 배정 뒤 사용자와 정한 것을 적는다.
 
 보고(워커가 보냄):
 

@@ -5,5 +5,25 @@
   "instructions": "요청한 산출물과 기존 스토리보드를 확인한다. 장면 순서, 문구, 길이와 시각 자료를 공유한다. HyperFrames를 호출하지 않는다.",
   "allowed_engines": [
     "codex"
-  ]
+  ],
+  "required": [
+    "scene-video"
+  ],
+  "conditional": {
+    "officecli": [
+      "officecli",
+      "ppt",
+      "ppsx",
+      "docx",
+      "xlsx",
+      "슬라이드",
+      "발표자료",
+      "발표 자료",
+      "엑셀",
+      "워드",
+      "오피스",
+      "스프레드시트",
+      "파워포인트"
+    ]
+  }
 }
