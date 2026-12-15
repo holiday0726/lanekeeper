@@ -89,6 +89,7 @@ import server  # noqa: E402  claude_tokens, transcript_path, claude_scan, merge_
 
 MAX_TASKS = 8
 STATE = '.lanekeeper'
+REPLACE_TRIES = 20   # write_json 이 os.replace 를 다시 하는 횟수(0.1초씩)
 
 
 class Refuse(Exception):
@@ -276,7 +277,15 @@ def write_json(path, data):
     with open(tmp, 'w', encoding='utf-8', newline='\n') as f:
         json.dump(data, f, ensure_ascii=False, indent=2)
         f.write('\n')
-    os.replace(tmp, path)
+    for i in range(REPLACE_TRIES):
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:
+            # Windows 는 다른 프로세스가 연 파일 위로 바꾸지 못한다. lane_guard 훅이 쓰기마다 tasks/*.json 을 잠깐 읽는다
+            if i == REPLACE_TRIES - 1:
+                raise
+            sleep(0.1)
 
 
 def record_paths(hub, cwd, t):
@@ -407,6 +416,10 @@ def spawn(a, extra, claude, paseo):
     sess.setdefault('git_at_spawn', base)
     sess.update(limits)
     sess.update({'spawned_at': iso(time.time()), 'by': caller(rows)})
+    if limits and not sess.get('id'):
+        print('lk: 경고: claude 출력에서 세션 id 를 읽지 못해 lane_guard 가 이 세션을 찾지 못한다. --scope, --read-only 가 '
+              '걸리지 않는다. 기록에만 남긴다', file=sys.stderr)
+        limits = {}
     try:
         paths = record_spawn(hub, cwd, info['task'], a.verify, sess)
     except OSError as e:
@@ -747,7 +760,8 @@ def verified_of(v, t, head):
     HEAD 가 없는 옛 줄은 커밋을 비교하지 않는다.
     """
     runs = [r for r in v.get('runs') or [] if isinstance(r, dict) and (not t or r.get('task') == t)]
-    cmds = list(v.get('spec') or []) or list(dict.fromkeys(str(r.get('cmd')) for r in runs))
+    spec = [c for c in v.get('spec') or [] if isinstance(c, str) and c.strip()]   # lk verify 가 돌리는 명령만
+    cmds = spec or list(dict.fromkeys(str(r.get('cmd')) for r in runs))
     if not cmds:
         return False, '검증 명령도 lk verify 기록도 없다'
     for c in cmds:
@@ -866,7 +880,8 @@ def verify(a, claude):
         sessions = [s for s in sessions if a.session in (s.get('name'), s.get('id'))]
     if not sessions:
         raise Refuse('%s 기록에 %s세션이 없다' % (t, a.session + ' ' if a.session else ''))
-    sess = sessions[-1]
+    # 기본은 마지막에 띄운 세션이되, 같은 T 의 읽기 전용 검토 세션은 쓰지 않으니 그 폴더에서 돌리지 않는다
+    sess = sessions[-1] if a.session else ([s for s in sessions if s.get('read_only') is not True] or sessions)[-1]
     where, why = session_workdir(sess, claude)
     if not where:
         raise Refuse('%s(%s): %s' % (sess.get('name') or t, sess.get('id') or '', why))
@@ -877,7 +892,7 @@ def verify(a, claude):
     passed = 0
     for cmd in cmds:
         head = git_out(where, 'rev-parse', '--verify', '-q', 'HEAD') or ''
-        print('lk: 검증 %s(%s, %s): %s' % (t, where, head[:8] or 'HEAD 없음', cmd))
+        print('lk: 검증 %s(%s, %s, %s): %s' % (t, sess.get('name') or sess.get('id'), where, head[:8] or 'HEAD 없음', cmd))
         code = run_verify(cmd, where)
         try:
             os.makedirs(os.path.dirname(out), exist_ok=True)

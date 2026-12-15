@@ -38,9 +38,11 @@ id 가 빈 항목은 맞추지 않는다. 같은 id 가 여럿이면 spawned_at 
 - scope 가 있으면 대상이 그 경로 중 하나이거나 그 아래여야 한다. 대상이 <저장소>/.claude/worktrees/<이름>/X 면 <저장소>/X
   로도 본다(저장소 기준 범위가 세션이 옮겨 간 worktree 에도 맞게). git 쓰기의 대상은 저장소 전체라 위로 .git 이 있는 폴더를
   찾아, 그 저장소가 범위를 품거나 범위 안이면 지나간다(범위가 하위 폴더여도 커밋과 push 를 하게). git clone, init 은 새
-  폴더에 쓰니 그 폴더를 범위와 견준다.
-- 기록이 없거나, 읽지 못하거나, 범위와 read_only 가 없는 세션은 예전과 같다. /clear 로 sessionId 가 바뀐 세션도 기록을 못 찾아
-  예전과 같다.
+  폴더에 쓰니 그 폴더를 범위와 견준다. git checkout -- <경로>, rm, restore, apply 처럼 경로를 받는 git 쓰기도 저장소
+  전체로 보니 범위로 막지 못한다. 저장소 기준 범위는 본 checkout 과 다른 worktree 의 같은 경로도 받는다.
+  임시 폴더, ~/.claude 아래(plan, 메모리)도 범위 밖이면 막는다. 필요하면 그 경로도 --scope 로 준다.
+- 기록이 없거나, 읽지 못하거나, 범위와 read_only 가 없는 세션은 예전과 같다. sessionId 가 기록의 id 로 시작하지 않는 세션
+  (sessionId 가 바뀌었다면)도 기록을 못 찾아 예전과 같다.
 """
 import fnmatch
 import json
@@ -263,6 +265,11 @@ TAG_LIST = {'-l', '--list', '-n', '--contains', '--no-contains', '--merged', '--
             '--format'}
 CONFIG_READ = {'--get', '--get-all', '--get-regexp', '--get-urlmatch', '--get-color', '--get-colorbool', '-l', '--list'}
 CONFIG_WRITE = {'--unset', '--unset-all', '--add', '--replace-all', '--rename-section', '--remove-section', '-e', '--edit'}
+# git clone, init 에서 값을 하나 받는 옵션. 그 값을 위치 인자(저장소 주소, 폴더)로 세지 않는다
+CLONE_ARGS = ('-b', '--branch', '-o', '--origin', '-c', '--config', '--depth', '--reference', '--reference-if-able',
+              '-u', '--upload-pack', '--template', '--separate-git-dir', '-j', '--jobs', '--filter', '--shallow-since',
+              '--shallow-exclude', '--server-option', '--bundle-uri', '--ref-format', '--object-format',
+              '--initial-branch', '--revision')
 PATCH_ARGS = ('-p', '-d', '--directory', '-i', '--input', '-o', '--output', '-r', '--reject-file', '-F', '--fuzz', '-B',
               '--prefix', '-z', '--suffix', '-V', '--version-control', '-Y', '--basename-prefix', '-D', '--ifdef', '-g',
               '--get')
@@ -308,7 +315,8 @@ def git_target(args):
         i += 1
     if i >= len(args) or git_reads(args[i], args[i + 1:]):
         return None
-    sub, pos = args[i], positional(args[i + 1:])
+    sub = args[i]
+    pos = positional(args[i + 1:], CLONE_ARGS if sub in ('clone', 'init') else ())
     where = tree or gitdir
     if sub == 'clone':
         where = pos[-1] if len(pos) >= 2 else ''
@@ -497,7 +505,7 @@ def find_session(hub, sid):
         try:
             with open(os.path.join(folder, n), encoding='utf-8-sig') as f:
                 text = f.read()
-        except OSError:
+        except (OSError, ValueError):                 # 손으로 고쳐 UTF-8 이 아닌 파일(UnicodeDecodeError)도 건너뛴다
             continue
         if sid[:8] not in text:
             continue

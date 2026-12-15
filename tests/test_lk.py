@@ -1359,3 +1359,44 @@ def test_close_paseo_records_verified(hub, repo, paseo, spawned, capsys):
     commit_on_branch(repo, 'feat', push=True)
     assert close(Claude(), hub, PNAME) == 0
     assert '경고' in capsys.readouterr().err and closed(hub)[0]['verified'] is False
+
+
+def test_verify_skips_read_only_reviewer(hub, moved, tmp_path, capsys):
+    """같은 T 로 나중에 띄운 --read-only 검토 세션의 폴더에서 돌리지 않는다(리뷰 5)."""
+    repo, wt, rows = moved
+    task_record(hub, VT, [PASS], [{'name': NAME, 'id': 'm1234567', 'cwd': str(repo)},
+                                  {'name': NAME + 'r', 'id': 'r1234567', 'cwd': str(repo), 'read_only': True}])
+    assert verify(Claude(rows), hub, VT) == 0, capsys.readouterr()
+    assert runs(wt)[-1]['exit'] == 0 and NAME in capsys.readouterr().out
+
+
+def test_write_json_retries_replace(tmp_path, monkeypatch):
+    """Windows 는 훅이 읽는 중인 파일 위로 os.replace 가 실패한다. 잠깐 기다려 다시 한다(리뷰 7)."""
+    real, calls = os.replace, []
+
+    def flaky(a, b):
+        calls.append(a)
+        if len(calls) < 3:
+            raise PermissionError('in use')
+        real(a, b)
+    monkeypatch.setattr(lk.os, 'replace', flaky)
+    lk.write_json(str(tmp_path / 'x' / 'r.json'), {'a': 1})
+    assert len(calls) == 3 and json.loads((tmp_path / 'x' / 'r.json').read_text(encoding='utf-8')) == {'a': 1}
+
+
+def test_verified_of_ignores_blank_spec():
+    v = {'spec': ['', 'pytest', 7], 'runs': [{'task': 'T-1', 'cmd': 'pytest', 'exit': 0, 'head': 'h'}]}
+    assert lk.verified_of(v, 'T-1', 'h') == (True, ''), '빈 명령은 lk verify 가 돌리지 않으니 셈에서 뺀다(리뷰 9)'
+
+
+def test_spawn_scope_without_session_id_warns(hub, repo, capsys):
+    """claude 출력에서 id 를 못 읽으면 훅이 세션을 찾지 못하니 범위가 걸렸다고 말하지 않는다(리뷰 10)."""
+    c = Claude()
+    real = c.__call__
+
+    def quiet(args, cwd=None):
+        code, out, err = real(args, cwd)
+        return (code, 'started\n', err) if args[0] == '--bg' else (code, out, err)
+    assert spawn(quiet, '--hub', str(hub), '--cwd', str(repo), '--name', SNAME, '--scope', 'src') == 0
+    cap = capsys.readouterr()
+    assert '경고' in cap.err and 'id' in cap.err and '쓰기 범위' not in cap.out
