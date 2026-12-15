@@ -1,0 +1,6 @@
+{
+  "engine": "claude",
+  "model": "sonnet",
+  "effort": "high",
+  "instructions": "명시된 위임 범위에서만 운영한다. 자문, 공동 검토, 인계를 구분하고 에이전트별 쓰기 범위와 검증 책임을 기록한다."
+}

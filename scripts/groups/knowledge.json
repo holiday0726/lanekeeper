@@ -1,0 +1,6 @@
+{
+  "engine": "claude",
+  "model": "sonnet",
+  "effort": "high",
+  "instructions": "독자와 목적을 먼저 확인한다. 문체는 chan-humanizer만 쓴다. Pages나 Notion은 대상과 권한을 확인한 뒤 요청한 범위만 편집한다."
+}

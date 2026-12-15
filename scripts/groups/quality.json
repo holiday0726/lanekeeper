@@ -1,0 +1,6 @@
+{
+  "engine": "claude",
+  "model": "sonnet",
+  "effort": "high",
+  "instructions": "오류를 재현하고 원인을 좁힌다. 변경 후 같은 조건으로 다시 실행해 증거를 남긴다. 리뷰 요청과 피드백 처리를 구분한다."
+}

@@ -1,0 +1,6 @@
+{
+  "engine": "claude",
+  "model": "sonnet",
+  "effort": "high",
+  "instructions": "시스템 흐름은 archify, 물리 구조는 anatomy, 기업용 도표는 diagram-design, 대화형 실험은 visualize를 선택한다. 원자료와 노드, 방향, 단위를 대조한다."
+}

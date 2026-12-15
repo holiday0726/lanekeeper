@@ -1,0 +1,6 @@
+{
+  "engine": "claude",
+  "model": "sonnet",
+  "effort": "high",
+  "instructions": "공식 문서와 설치된 SDK를 대조하고 요청 유형에 맞는 전문가만 선택한다. 키 값을 출력하지 않는다."
+}

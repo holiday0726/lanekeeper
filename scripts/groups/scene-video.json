@@ -1,0 +1,9 @@
+{
+  "engine": "codex",
+  "model": "gpt-6.3-astra",
+  "effort": "high",
+  "instructions": "요청한 산출물과 기존 스토리보드를 확인한다. 장면 순서, 문구, 길이와 시각 자료를 공유한다. HyperFrames를 호출하지 않는다.",
+  "allowed_engines": [
+    "codex"
+  ]
+}

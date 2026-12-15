@@ -1,0 +1,9 @@
+{
+  "engine": "codex",
+  "model": "gpt-6.3-astra",
+  "effort": "high",
+  "instructions": "문체 교정은 chan-humanizer만 사용한다. 원문의 수치와 고유명사를 보존한다. Office 파일은 officecli로 작성하고 표, 줄바꿈, 페이지 경계와 편집 가능 여부를 검수한다. 텍스트만 요청하면 파일 생성은 생략한다.",
+  "allowed_engines": [
+    "codex"
+  ]
+}

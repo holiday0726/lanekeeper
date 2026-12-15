@@ -1,0 +1,6 @@
+{
+  "engine": "claude",
+  "model": "sonnet",
+  "effort": "high",
+  "instructions": "영상 분석과 이미지 생성을 구분한다. Canva 작업은 브랜드 자료와 게시 채널을 확인하고 채널에 맞는 스킬 하나를 선택한다."
+}

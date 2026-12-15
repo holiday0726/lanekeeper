@@ -1,0 +1,6 @@
+{
+  "engine": "claude",
+  "model": "sonnet",
+  "effort": "high",
+  "instructions": "대상 호스트와 세션을 확인한다. 상태 조회부터 시작하고 설정 변경은 요청 범위 안에서만 수행한다. 프로젝트별 업데이트 제한을 확인한다."
+}

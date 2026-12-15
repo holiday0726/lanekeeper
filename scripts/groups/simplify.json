@@ -1,0 +1,6 @@
+{
+  "engine": "claude",
+  "model": "sonnet",
+  "effort": "high",
+  "instructions": "요청한 동작을 유지하는 최소 변경을 찾는다. 리뷰와 감사에서는 근거와 제안을 분리하고 변경 전후의 동작을 비교한다."
+}

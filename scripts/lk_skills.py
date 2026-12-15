@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import subprocess
 import shutil
+import lk_codex
 from types import SimpleNamespace
 
 NAME = re.compile(r'[a-zA-Z0-9][a-zA-Z0-9_.-]*')
@@ -17,8 +18,10 @@ def parser(sub, spawn):
     spawn.add_argument('--category', help='작업 세션 전용 스킬 묶음')
     spawn.add_argument('--skill', action='append', default=[], help='개별 작업 스킬 (여러 번)')
     spawn.add_argument('--task', help='로컬 임베딩으로 분류할 짧은 작업 요약')
-    hub = sub.add_parser('hub', help='관리 스킬만 안내하는 Claude 허브 시작')
+    hub = sub.add_parser('hub', help='관리 스킬만 안내하는 Claude 또는 Codex 허브 시작')
     hub.add_argument('--hub', default='')
+    hub.add_argument('--engine', choices=['claude', 'codex'], default='claude')
+    lk_codex.parser(sub, spawn)
     skills = sub.add_parser('skills', help='세션별 스킬 설정과 배정 미리보기')
     actions = skills.add_subparsers(dest='action', required=True)
     init = actions.add_parser('init')
@@ -26,6 +29,9 @@ def parser(sub, spawn):
     route = actions.add_parser('route')
     route.add_argument('--hub', default='')
     route.add_argument('--category')
+    route.add_argument('--engine', choices=['claude', 'codex'])
+    route.add_argument('--model')
+    route.add_argument('--effort')
     route.add_argument('--skill', action='append', default=[])
     route.add_argument('--task')
     route.add_argument('--management', action='store_true')
@@ -65,7 +71,42 @@ def init(catalog):
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     with path.open('x', encoding='utf-8') as fp:
         json.dump(cfg, fp, ensure_ascii=False, indent=2)
+    groups = path.parent / 'groups'
+    groups.mkdir(exist_ok=True)
+    for name in cfg['categories']:
+        dest = groups / (name + '.json')
+        if not dest.exists():
+            settings = group_defaults(name)
+            with dest.open('x', encoding='utf-8') as fp:
+                json.dump(settings, fp, ensure_ascii=False, indent=2)
     print(path)
+
+
+def group_defaults(name):
+    if not NAME.fullmatch(name):
+        raise ValueError('잘못된 묶음 이름')
+    for root in (location().parent, Path(__file__).parent):
+        path = root / 'groups' / (name + '.json')
+        if path.is_file():
+            return load(path)
+    return {'engine': 'claude', 'model': '', 'effort': 'high', 'instructions': ''}
+
+
+def defaults(a, category, members):
+    cfg = group_defaults(category)
+    locked = category in ('document', 'scene-video') or bool(
+        set(members).intersection({'scene-video', 'hub-scene-video', 'hub-document'}))
+    if category == 'individual' and 'officecli' in members:
+        locked = True
+    preferred = 'codex' if locked else cfg['engine']
+    engine = getattr(a, 'engine', None) or preferred
+    if engine not in ('claude', 'codex') or (locked and engine != 'codex') or engine not in cfg.get(
+            'allowed_engines', ['claude', 'codex']):
+        raise ValueError('%s 묶음은 %s 엔진만 허용한다' % (category, preferred))
+    model = getattr(a, 'model', '') or (cfg.get('model') if engine == cfg['engine'] else '')
+    return dict(engine=engine, model=model or ('gpt-6.3-astra' if engine == 'codex' else ''),
+                effort=getattr(a, 'effort', None) or cfg.get('effort') or 'high',
+                instructions=cfg.get('instructions', ''))
 
 
 def embed(options, texts):
@@ -153,11 +194,9 @@ def graph_order(names, requires):
 
 def plan(a, hub, management=False):
     path = location()
-    if not path.exists():
-        raise ValueError('먼저 lk skills init 으로 사용자 설정을 만든다')
-    cfg = load(path)
+    cfg = load(path if path.exists() else Path(__file__).with_name('skill-profiles.json'))
     files = skill_files(cfg, hub, management)
-    if management and a and (a.skill or a.category or a.task):
+    if management and any(getattr(a, k, None) for k in ('skill', 'category', 'task')):
         raise ValueError('관리 세션에 작업 스킬을 지정할 수 없다')
     deny = set(cfg.get('deny', [])) | {'humanizer'}
     if management:
@@ -211,6 +250,7 @@ def plan(a, hub, management=False):
         raise ValueError('scene-video 와 HyperFrames 는 별도 세션으로 배정한다')
     if not management and not chosen:
         raise ValueError('사용할 수 있는 작업 스킬이 없다: ' + category)
+    profile = defaults(a, category, list(names) + chosen)
     ranking = 'declared'
     if not management and not a.skill and len(chosen) > 1:
         try:
@@ -231,7 +271,7 @@ def plan(a, hub, management=False):
                 del chosen[size:]
         if not chosen or a.skill:
             raise ValueError('한 세션의 스킬은 선행 스킬 포함 6개까지 지정한다')
-    return dict(category=category, skills={n: str(files[n]) for n in chosen}, missing=missing, ranking=ranking)
+    return dict(category=category, skills={n: str(files[n]) for n in chosen}, missing=missing, ranking=ranking, **profile)
 
 
 def prompt(selection):
@@ -245,13 +285,20 @@ def prompt(selection):
                 'Read the matching bundle first, then only relevant SKILL.md files and prerequisites. '
                 'Do not use global discovery, shub show, or additional unlisted skills. '
                 'Respect scope and permissions. Report a missing prerequisite to the hub.')
+    if selection['category'] == 'management':
+        role += ' For Codex use lk status and lk send. Do not use Paseo. Pass --message for the first assignment.'
     if selection['category'] == 'web-design':
         role += ' Use Claude Design or an existing Claude Design export. Report unavailable access.'
-    return role + '\n' + json.dumps(selection['skills'], ensure_ascii=False)
+    return role + '\n' + selection['instructions'] + '\n' + json.dumps(selection['skills'], ensure_ascii=False)
 
 
-def launch_hub(hub):
-    selection = plan(None, hub, management=True)
-    exe = shutil.which('claude') or 'claude'
-    return subprocess.call([exe, FLAG, '--append-system-prompt', prompt(selection)], cwd=hub,
-                           env=dict(os.environ, LANEKEEPER_ROUTED_HUB='1'))
+def launch_hub(hub, a):
+    selection = plan(a, hub, management=True)
+    local_bin = str(Path(__file__).resolve().parents[1] / 'bin')
+    env = dict(os.environ, LANEKEEPER_ROUTED_HUB='1', LANEKEEPER_HUB_DIR=str(hub),
+               PATH=local_bin + os.pathsep + os.environ.get('PATH', ''))
+    if a.engine == 'codex':
+        args = [shutil.which('codex') or 'codex', *lk_codex.ISOLATE, prompt(selection)]
+    else:
+        args = [shutil.which('claude') or 'claude', FLAG, '--append-system-prompt', prompt(selection)]
+    return subprocess.call(args, cwd=hub, env=env)
