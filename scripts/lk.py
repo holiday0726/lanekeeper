@@ -3,7 +3,9 @@
 
   lk skills init [--catalog <Skills Hub>]
   lk skills route --task <요약> | --category <분류> | --skill <이름> | --management
-  lk hub [--hub <허브>]
+  lk hub [--engine claude|codex] [--hub <허브>]
+  lk send <이름 또는 id> <배정문 또는 ->
+  lk status <이름 또는 id>
   lk spawn --name task-T<YYYYMMDD>-<NN>-<주제> --cwd <저장소> [--engine claude|codex|antigravity] [--model <id>]
            [--category <분류> | --skill <이름> | --task <요약>] [--effort high] [--verify "<명령>"]... [--scope <경로>]... [--read-only] [--hub <허브>]
            [-- <claude 나 paseo run 인자>...]
@@ -13,10 +15,11 @@
 
 플러그인 bin/lk 가 이 파일을 부른다. 플러그인이 켜져 있으면 bin/ 이 Bash 도구 PATH 에 있다.
 허브 폴더: --hub, 환경 변수 LANEKEEPER_HUB_DIR, cwd 와 그 위 폴더 중 lanes.json 이나 resident 가 있는 agents.json 이 든 곳 순.
-엔진: 기본 claude 는 claude --bg 로 띄운다. codex, antigravity 는 Paseo CLI 로 띄운다:
+엔진: 기본 claude 는 claude --bg 로 띄운다. codex 는 직접 codex exec 로 띄우고 lk send 로 같은 스레드를 이어 쓴다.
+  이전 Paseo 연동을 명시한 paseo-codex 와 antigravity 는 Paseo CLI 로 띄운다:
   paseo run --no-wait --json --title <이름> --provider <엔진> [--model <id>] [--thinking <effort>] --mode full-access
   --cwd <저장소> [-- 뒤 인자] "<대기 한 줄>". 첫 배정과 그 뒤 메시지는 허브가 paseo send 로 보낸다(lk 밖).
-  codex 는 --effort 를 --thinking 으로 넘기고, antigravity 는 thinking 이 없어 --effort 를 거부한다(모델 id 로 고른다).
+  paseo-codex 는 --effort 를 --thinking 으로 넘기고, antigravity 는 thinking 이 없어 --effort 를 거부한다(모델 id 로 고른다).
   paseo 를 부를 때 PASEO_AGENT_ID, PASEO_WORKSPACE_ID 는 뺀다. 허브가 Paseo 세션이면 이 둘이 물려 오는데, 두면 paseo run 이
   --cwd 를 버리고 허브 폴더에 허브의 자식으로 띄운다(허브를 보관하면 같이 보관된다). paseo 가 없으면 claude 엔진은 그대로다.
   그 폴더의 local workspace 가 있으면 --workspace 로 다시 쓴다. -- 뒤로 --title, --cwd, --workspace, --new-workspace,
@@ -89,6 +92,7 @@ sys.path.insert(0, os.path.join(ROOT, 'hooks'))
 sys.path.insert(0, os.path.join(ROOT, 'dashboard'))
 from hubpath import native, task_name  # noqa: E402
 import lk_skills
+import lk_codex
 import server  # noqa: E402  claude_tokens, transcript_path, claude_scan, merge_messages, BG_OUT
 
 MAX_TASKS = 8
@@ -232,7 +236,7 @@ def paseo_rows(paseo, need, lost='Paseo 세션은 세지 않았다'):
     code, out, err = paseo(['ls', '--global', '--json'])
     if code == 127:
         if need:
-            raise Refuse('paseo 를 찾지 못했다. codex, antigravity 엔진은 Paseo CLI 가 있어야 한다(%s)' % err.strip()[:200])
+            raise Refuse('paseo 를 찾지 못했다. paseo-codex, antigravity 엔진은 Paseo CLI 가 있어야 한다(%s)' % err.strip()[:200])
         return []
     rows = None
     if code == 0:
@@ -357,7 +361,7 @@ def spawn_resident(a, extra, claude):
     return 0
 
 
-ENGINES = ('claude', 'codex', 'antigravity')
+ENGINES = ('claude', 'codex', 'antigravity', 'paseo-codex')
 PASEO_MODE = 'full-access'   # antigravity 는 이 모드뿐이다. codex 도 허브 작업 세션은 이 모드로 띄운다
 WAIT_PROMPT = '허브 배정을 기다리세요. 배정 메시지가 오기 전에는 아무 일도 하지 마세요.'   # paseo run 은 프롬프트가 꼭 있어야 한다
 # -- 뒤로 받지 않는 paseo run 옵션. 자리를 바꾸면 lk 의 띄울 때 상태와 lk close 가 보는 폴더가 어긋난다. --workspace 는
@@ -373,14 +377,15 @@ def claude_args(a, name):
 
 
 def spawn(a, extra, claude, paseo):
-    if a.engine not in ENGINES:
+    if a.engine is not None and a.engine not in ENGINES:
         raise Refuse('--engine 은 %s 중 하나다. 받은 값: %s' % (', '.join(ENGINES), a.engine))
     if bool(a.name) == bool(a.resident):
         raise Refuse('--name(작업 세션)이나 --resident(상주 세션) 중 하나만 준다')
     routed = bool(a.category or a.skill or a.task is not None)
-    if routed and (a.resident or a.engine != 'claude'):
-        raise Refuse('세션별 스킬 격리는 Claude 작업 세션에서만 지원한다')
     if a.resident:
+        if routed or a.message is not None:
+            raise Refuse('--resident 는 작업 배정을 받지 않는다')
+        a.engine = a.engine or 'claude'
         if a.engine != 'claude':
             raise Refuse('상주 세션(--resident)은 claude 엔진으로만 띄운다. --engine %s 는 작업 세션(--name)에 준다' % a.engine)
         if os.environ.get('LANEKEEPER_ROUTED_HUB') == '1':
@@ -404,15 +409,27 @@ def spawn(a, extra, claude, paseo):
     limits = write_limits(a, cwd)
     selection = None
     if routed or os.environ.get('LANEKEEPER_ROUTED_HUB') == '1':
-        if extra or a.engine != 'claude':
-            raise Refuse('격리된 작업 세션은 Claude만 지원하며 -- 뒤 인자를 받지 않는다')
+        if extra:
+            raise Refuse('격리된 작업 세션은 -- 뒤 인자를 받지 않는다')
         selection = lk_skills.plan(a, hub)
+        a.engine, a.model, a.effort = (selection[k] for k in ('engine', 'model', 'effort'))
         if selection['missing']:
             print('lk: 미설치 또는 제외된 후보: ' + ', '.join(selection['missing']), file=sys.stderr)
-        extra = [lk_skills.FLAG, '--append-system-prompt', lk_skills.prompt(selection)]
-    rows = agents(claude)
-    # 끝난 Paseo 세션은 claude agents --json 이 done 을 빼듯 뺀다. lk close 는 이 행도 찾아야 하니 paseo_rows 에서 빼지 않는다
-    prow = [r for r in paseo_rows(paseo, need=a.engine != 'claude') if r.get('status') not in PASEO_FINISHED]
+        if a.engine == 'claude':
+            extra = [lk_skills.FLAG, '--append-system-prompt', lk_skills.prompt(selection)]
+    a.engine = a.engine or 'claude'
+    direct = a.engine == 'codex'
+    if direct and (extra or a.scope):
+        raise Refuse('Codex는 --scope 또는 -- 뒤 인자를 지원하지 않는다. --read-only 또는 별도 worktree를 사용한다')
+    if a.message is not None and not direct:
+        raise Refuse('--message 는 직접 실행하는 Codex 세션 전용이다')
+    if direct:
+        first = lk_codex.message(a.message) if a.message is not None else WAIT_PROMPT
+        rows, prow = [], []
+    else:
+        rows = agents(claude)
+        prow = [r for r in paseo_rows(paseo, need=a.engine != 'claude') if r.get('status') not in PASEO_FINISHED]
+    rows += [r for _, r in lk_codex.sessions(hub) if r['status'] in ('ready', 'running') or r['name'] == a.name]
     dup = [str(r.get('id') or r.get('sessionId') or '') for r in rows if r.get('name') == a.name] + [
         'Paseo ' + str(r.get('id') or '') for r in prow if r.get('name') == a.name]
     if dup:
@@ -424,13 +441,19 @@ def spawn(a, extra, claude, paseo):
     if len(tasks) >= limit:
         raise Refuse('작업 세션이 이미 %d개 떠 있어(상한 %d) 띄우지 않는다. 끝난 세션을 lk close 로 닫고 다시 띄운다: %s' % (
             len(tasks), limit, ', '.join(tasks)))
-    if limits and a.engine != 'claude':
+    if limits and a.engine != 'claude' and not direct:
         print('lk: 경고: Paseo 엔진(%s)에는 lanekeeper 훅이 돌지 않아 --scope, --read-only 로 쓰기를 막지 못한다. '
               '기록에만 남긴다. 범위는 배정서 SCOPE 칸으로 전한다' % a.engine, file=sys.stderr)
     base = snapshot(cwd)   # 세션이 쓰기 전에. lk close 가 띄운 폴더의 사용자 파일을 세션 변경과 가른다
     if a.engine == 'claude':
         sess = spawn_claude(a, extra, claude, cwd)
+    elif direct:
+        instructions = lk_skills.prompt(selection) if selection else 'Work only within the assigned scope.'
+        instructions = instructions.replace('Wait for the hub assignment. ', '')
+        sess = lk_codex.prepare(hub, a, cwd, instructions, info['task'])
     else:
+        if a.engine == 'paseo-codex':
+            a.engine = 'codex'
         sess = spawn_paseo(a, extra, paseo, cwd)
     sess.setdefault('cwd', cwd)
     sess.setdefault('git_at_spawn', base)
@@ -445,8 +468,17 @@ def spawn(a, extra, claude, paseo):
     try:
         paths = record_spawn(hub, cwd, info['task'], a.verify, sess)
     except OSError as e:
+        if direct:
+            path = lk_codex.lookup(hub, sess['id'])
+            if path:
+                pending = lk_codex.load(path)
+                pending.update(status='closed', error=str(e))
+                lk_codex.save(path, pending)
+            raise Fail('T 기록 실패로 Codex 실행을 취소했다: %s' % e)
         raise Fail('세션은 떴지만(%s) 기록을 남기지 못했다%s: %s' % (
             sess['id'] or a.name, '. 쓰기 범위가 걸리지 않았으니 lk close 로 닫고 다시 띄운다' if limits else '', e))
+    if direct:
+        lk_codex.start(lk_codex.lookup(hub, sess['id']), first)
     print('lk: 작업 세션 %d/%d. 기록 %s%s' % (len(tasks) + 1, limit, ', '.join(paths), describe_limits(limits)))
     return 0
 
@@ -1062,8 +1094,34 @@ def close_paseo(hub, p, rows, paseo):
     return 0
 
 
+def close_direct(hub, path):
+    with lk_codex.lock(path):
+        row = lk_codex.load(path)
+        if row['status'] in ('running', 'closed'):
+            raise Refuse('실행 중이거나 닫힌 세션이다. lk status 로 확인한다')
+        cwd, t = row['cwd'], row['task']
+        ok, why, branch, head = git_safety(cwd, spawn_base(hub, cwd, t, row))
+        if not ok:
+            raise Refuse(why)
+        place = {'path': cwd, 'branch': branch, 'head': head, 'git': why}
+        info = dict(Provider='codex', Model=row['model'], CreatedAt=iso(row['created']),
+                    UpdatedAt=iso(row.get('updated', row['created'])))
+        rec = paseo_record(row, info, [], hub, t, place)
+        rec.pop('paseo_last_usage', None)
+        rec.update(via='codex', sessionId=row.get('thread_id', ''), tokens=row.get('usage'))
+        append_once(os.path.join(hub, STATE, 'closed.jsonl'), rec)
+        warn_unverified(rec)
+        row['status'] = 'closed'
+        lk_codex.save(path, row)
+        print('lk: Codex 세션 종료', row['name'])
+    return 0
+
+
 def close(a, claude, paseo):
     hub = need_hub(a)
+    direct = lk_codex.lookup(hub, a.key)
+    if direct:
+        return close_direct(hub, direct)
     rows = agents(claude, all_=True)
     hit = [r for r in rows if a.key and (r.get('name') == a.key or r.get('id') == a.key)]
     prow = paseo_rows(paseo, need=False, lost='Paseo 세션은 찾지 못했다')
@@ -1121,15 +1179,15 @@ def main(argv=None, claude=run_claude, paseo=None):
     ap = argparse.ArgumentParser(prog='lk', description='lanekeeper 작업 세션 띄우기, 검증, 닫기')
     sub = ap.add_subparsers(dest='cmd', required=True)
     sp = sub.add_parser('spawn', help='작업 세션(--name)이나 상주 세션(--resident)을 띄운다. claude 는 claude --bg, '
-                                      'codex 와 antigravity 는 paseo run')
+                                      'codex 는 직접 실행, antigravity 는 paseo run')
     sp.add_argument('--name', default='', help='task-T<YYYYMMDD>-<NN>-<주제>')
     sp.add_argument('--resident', default='', metavar='이름', help='agents.json resident 에 있는 상주 세션 이름(claude 엔진만)')
     sp.add_argument('--cwd', default='', help='세션을 열 저장소. 작업 세션은 꼭 준다. 상주는 없으면 명부의 cwd')
-    sp.add_argument('--engine', default='claude', metavar='|'.join(ENGINES),
-                    help='기본 claude(claude --bg). codex, antigravity 는 Paseo 로 띄운다(paseo run, 모드 %s)' % PASEO_MODE)
-    sp.add_argument('--model', default='', metavar='모델 id', help='claude 는 --model, Paseo 는 provider 의 모델 id(paseo '
+    sp.add_argument('--engine', default=None, metavar='|'.join(ENGINES),
+                    help='기본 claude. codex 는 직접 실행. antigravity, paseo-codex 는 이전 Paseo 연동')
+    sp.add_argument('--model', default='', metavar='모델 id', help='claude 및 codex 는 --model, Paseo 는 provider 의 모델 id(paseo '
                                                                  'provider models <엔진>). 없으면 기본 모델')
-    sp.add_argument('--effort', default=None, help='claude --effort(기본 high, 복잡한 일은 xhigh). codex 는 --thinking 으로 '
+    sp.add_argument('--effort', default=None, help='claude --effort(기본 high, 복잡한 일은 xhigh). codex 는 model_reasoning_effort, paseo-codex 는 --thinking 으로 '
                                                    '넘기고 없으면 provider 기본값. antigravity 는 받지 않는다(모델 id 로 고른다)')
     sp.add_argument('--verify', action='append', default=[], metavar='명령', help='완료 확인 명령(여러 번)')
     sp.add_argument('--scope', action='append', default=[], metavar='경로',
@@ -1137,7 +1195,7 @@ def main(argv=None, claude=run_claude, paseo=None):
     sp.add_argument('--read-only', action='store_true', help='이 세션의 쓰기를 모두 lane_guard 훅이 막는다(claude 엔진만)')
     sp.add_argument('--hub', default='', help='허브 폴더')
     lk_skills.parser(sub, sp)
-    cp = sub.add_parser('close', help='기록을 남기고 닫는다. claude 는 claude stop, rm. Paseo 세션은 paseo stop, archive')
+    cp = sub.add_parser('close', help='기록을 남기고 닫는다. 직접 실행한 Codex는 작업 완료 후 닫는다')
     cp.add_argument('key', metavar='이름|id')
     cp.add_argument('--hub', default='', help='허브 폴더')
     vp = sub.add_parser('verify', help='T 기록의 검증 명령을 세션이 일한 폴더에서 돌리고 <git-dir>/lanekeeper/verify.jsonl 에 '
@@ -1152,7 +1210,9 @@ def main(argv=None, claude=run_claude, paseo=None):
         if extra:
             raise Refuse('lk %s 는 -- 뒤 인자를 받지 않는다' % a.cmd)
         if a.cmd == 'hub':
-            return lk_skills.launch_hub(need_hub(a))
+            return lk_skills.launch_hub(need_hub(a), a)
+        if a.cmd in ('send', 'status'):
+            return lk_codex.command(a, need_hub(a))
         if a.cmd == 'skills':
             if a.action == 'init':
                 lk_skills.init(a.catalog)

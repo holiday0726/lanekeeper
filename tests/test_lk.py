@@ -761,7 +761,7 @@ PNAME = 'task-T20261126-01-p'
 
 def test_spawn_codex_runs_paseo(hub, repo, paseo, capsys):
     c = Claude([task('hub', kind='interactive', id=None)])
-    code = spawn(c, '--hub', str(hub), '--cwd', str(repo), '--name', PNAME, '--engine', 'codex', '--model', 'gpt-6.2-sol',
+    code = spawn(c, '--hub', str(hub), '--cwd', str(repo), '--name', PNAME, '--engine', 'paseo-codex', '--model', 'gpt-6.2-sol',
                  '--verify', 'python3 -m pytest -q')
     out = capsys.readouterr().out
     assert code == 0, out
@@ -792,7 +792,7 @@ def test_spawn_antigravity_and_effort(hub, repo, paseo, capsys):
     paseo.rows.clear()
     assert spawn(c, '--hub', str(hub), '--cwd', str(repo), '--name', PNAME, '--engine', 'antigravity', '--effort', 'xhigh') == 2
     assert '모델' in capsys.readouterr().err and len(paseo.did('run')) == 1, 'antigravity 는 thinking 이 없다. 모델 id 로 고른다'
-    assert spawn(c, '--hub', str(hub), '--cwd', str(repo), '--name', PNAME, '--engine', 'codex', '--effort', 'xhigh') == 0
+    assert spawn(c, '--hub', str(hub), '--cwd', str(repo), '--name', PNAME, '--engine', 'paseo-codex', '--effort', 'xhigh') == 0
     run = paseo.did('run')[-1]
     assert run[run.index('--thinking') + 1] == 'xhigh', 'codex 는 --effort 를 thinking 으로 넘긴다'
     assert '--model' not in run, '--model 이 없으면 provider 기본 모델'
@@ -807,20 +807,20 @@ def test_spawn_paseo_reuses_folder_workspace(hub, repo, tmp_path, paseo):
     """paseo run 은 --workspace 가 없으면 부를 때마다 workspace 를 새로 만든다(0.15.1 실측). 같은 폴더의 local workspace 를 쓴다."""
     paseo.workspaces = [wks('wks_other', tmp_path), wks('wks_wt', repo, isolation='worktree'),
                         wks('wks_bg', repo, background=True), wks('wks_repo', repo), wks('wks_repo2', repo)]
-    assert spawn(Claude(), '--hub', str(hub), '--cwd', str(repo), '--name', PNAME, '--engine', 'codex') == 0
+    assert spawn(Claude(), '--hub', str(hub), '--cwd', str(repo), '--name', PNAME, '--engine', 'paseo-codex') == 0
     run = paseo.did('run')[0]
     assert run[run.index('--workspace') + 1] == 'wks_repo' and run[run.index('--cwd') + 1] == str(repo)
     paseo.rows, paseo.workspaces = [], [wks('wks_other', tmp_path)]
-    assert spawn(Claude(), '--hub', str(hub), '--cwd', str(repo), '--name', PNAME, '--engine', 'codex') == 0
+    assert spawn(Claude(), '--hub', str(hub), '--cwd', str(repo), '--name', PNAME, '--engine', 'paseo-codex') == 0
     assert '--workspace' not in paseo.did('run')[1], '없으면 paseo 가 만든다'
     paseo.rows, paseo.fails = [], {'workspace'}
-    assert spawn(Claude(), '--hub', str(hub), '--cwd', str(repo), '--name', PNAME, '--engine', 'codex') == 0, \
+    assert spawn(Claude(), '--hub', str(hub), '--cwd', str(repo), '--name', PNAME, '--engine', 'paseo-codex') == 0, \
         'workspace 목록을 못 읽어도 띄운다'
     assert '--workspace' not in paseo.did('run')[2]
 
 
 def test_spawn_paseo_passes_extra_args(hub, repo, paseo):
-    assert spawn(Claude(), '--hub', str(hub), '--cwd', str(repo), '--name', PNAME, '--engine', 'codex',
+    assert spawn(Claude(), '--hub', str(hub), '--cwd', str(repo), '--name', PNAME, '--engine', 'paseo-codex',
                  '--', '--label', 'k=v') == 0
     run = paseo.did('run')[0]
     assert run[-3:-1] == ['--label', 'k=v'] and run[-1] == lk.WAIT_PROMPT
@@ -830,9 +830,9 @@ def test_spawn_limit_counts_claude_and_paseo(hub, repo, paseo, capsys):
     c = Claude([task('task-T20261126-%02d-c' % i) for i in range(1, 5)] + [task('hub', kind='interactive', id=None)])
     paseo.rows = [ptask('task-T20261126-%02d-x' % i, status='running') for i in range(11, 14)] + [
         ptask('hub', provider='claude', status='running'), ptask('task-T20261125-01-old', archived=True, status='running')]
-    assert spawn(c, '--hub', str(hub), '--cwd', str(repo), '--name', 'task-T20261126-20-y', '--engine', 'codex') == 0, \
+    assert spawn(c, '--hub', str(hub), '--cwd', str(repo), '--name', 'task-T20261126-20-y', '--engine', 'paseo-codex') == 0, \
         '4 + 3 이면 띄운다(보관한 세션, task- 아닌 세션은 세지 않는다)'
-    for engine in ('codex', 'claude'):
+    for engine in ('paseo-codex', 'claude'):
         assert spawn(c, '--hub', str(hub), '--cwd', str(repo), '--name', 'task-T20261126-21-z', '--engine', engine) == 2
         err = capsys.readouterr().err
         assert '8' in err and 'task-T20261126-01-c' in err and 'task-T20261126-20-y' in err, err
@@ -847,7 +847,7 @@ def test_spawn_limit_skips_finished_paseo(hub, repo, paseo, capsys):
         ptask('task-T20261126-15-closed', status='closed'), ptask('task-T20261126-16-run', status='running'),
         ptask('task-T20261126-17-init', status='initializing'), ptask('task-T20261126-18-err', status='error'),
         dict(ptask('task-T20261126-19-none'), status=None)]
-    assert spawn(c, '--hub', str(hub), '--cwd', str(repo), '--name', 'task-T20261126-20-y', '--engine', 'codex') == 0, \
+    assert spawn(c, '--hub', str(hub), '--cwd', str(repo), '--name', 'task-T20261126-20-y', '--engine', 'paseo-codex') == 0, \
         'claude 3 + Paseo 4(running, initializing, error, 상태 없음) = 7 이면 띄운다'
     out = capsys.readouterr().out
     assert '8/8' in out, out
@@ -864,7 +864,7 @@ def test_spawn_allows_name_of_finished_paseo(hub, repo, paseo, capsys):
     for status in ('idle', 'closed'):
         paseo.rows = [ptask(PNAME, status=status)]
         c = Claude()
-        assert spawn(c, '--hub', str(hub), '--cwd', str(repo), '--name', PNAME, '--engine', 'codex') == 0, status
+        assert spawn(c, '--hub', str(hub), '--cwd', str(repo), '--name', PNAME, '--engine', 'paseo-codex') == 0, status
         assert len(paseo.did('run')) == 1
         paseo.calls = []
     paseo.rows = [ptask(PNAME, status='idle')]
@@ -872,7 +872,7 @@ def test_spawn_allows_name_of_finished_paseo(hub, repo, paseo, capsys):
     assert paseo.did('inspect'), 'lk close 는 끝난 세션도 찾는다(이름으로 찾아 paseo inspect 로 넘어간다)'
 
 
-@pytest.mark.parametrize('engine', ['claude', 'codex'])
+@pytest.mark.parametrize('engine', ['claude', 'paseo-codex'])
 def test_spawn_refuses_duplicate_across_engines(hub, repo, paseo, engine, capsys):
     paseo.rows = [ptask(PNAME, status='running')]
     c = Claude()
@@ -890,7 +890,7 @@ def test_spawn_claude_without_paseo(hub, repo, paseo, capsys):
     assert spawn(c, '--hub', str(hub), '--cwd', str(repo), '--name', 'task-T20261126-02-a') == 0
     assert c.did('--bg') == [['--bg', '--name', 'task-T20261126-02-a', '--effort', 'high']], 'claude 인자는 바뀌지 않는다'
     assert 'paseo' not in capsys.readouterr().err, '없는 것은 알리지 않는다'
-    assert spawn(c, '--hub', str(hub), '--cwd', str(repo), '--name', PNAME, '--engine', 'codex') == 2
+    assert spawn(c, '--hub', str(hub), '--cwd', str(repo), '--name', PNAME, '--engine', 'paseo-codex') == 2
     assert 'paseo' in capsys.readouterr().err and len(c.did('--bg')) == 1
 
 
@@ -899,20 +899,20 @@ def test_spawn_when_paseo_ls_fails(hub, repo, paseo, capsys):
     c = Claude()
     assert spawn(c, '--hub', str(hub), '--cwd', str(repo), '--name', 'task-T20261126-02-a') == 0, 'claude 엔진은 막지 않는다'
     assert 'paseo ls' in capsys.readouterr().err, '세지 못한 것은 알린다'
-    assert spawn(c, '--hub', str(hub), '--cwd', str(repo), '--name', PNAME, '--engine', 'codex') == 1
+    assert spawn(c, '--hub', str(hub), '--cwd', str(repo), '--name', PNAME, '--engine', 'paseo-codex') == 1
     assert 'paseo ls' in capsys.readouterr().err and not paseo.did('run')
 
 
 def test_spawn_paseo_run_failure_writes_nothing(hub, repo, paseo, capsys):
     paseo.fails = {'run'}
-    assert spawn(Claude(), '--hub', str(hub), '--cwd', str(repo), '--name', PNAME, '--engine', 'codex') == 1
+    assert spawn(Claude(), '--hub', str(hub), '--cwd', str(repo), '--name', PNAME, '--engine', 'paseo-codex') == 1
     assert 'paseo run' in capsys.readouterr().err
     assert not (hub / '.lanekeeper' / 'tasks').exists()
 
 
 @pytest.mark.parametrize('args,word', [
     (['--engine', 'gemini', '--name', PNAME, '--cwd', '.'], 'engine'),
-    (['--engine', 'codex', '--resident', 'WF1'], 'resident'),
+    (['--engine', 'paseo-codex', '--resident', 'WF1'], 'resident'),
     (['--engine', 'antigravity', '--name', PNAME, '--cwd', '.', '--effort', 'high'], '모델'),
 ])
 def test_spawn_engine_refuses(roster_hub, paseo, args, word, capsys):
@@ -951,7 +951,7 @@ def test_run_paseo_drops_caller_env(monkeypatch):
 @pytest.fixture
 def spawned(hub, repo, paseo):
     """lk spawn --engine codex 로 repo 에 띄운 Paseo 세션의 id."""
-    assert spawn(Claude(), '--hub', str(hub), '--cwd', str(repo), '--name', PNAME, '--engine', 'codex',
+    assert spawn(Claude(), '--hub', str(hub), '--cwd', str(repo), '--name', PNAME, '--engine', 'paseo-codex',
                  '--model', 'gpt-6.2-sol', '--verify', 'pytest') == 0
     return paseo.rows[0]['id']
 
@@ -993,7 +993,7 @@ def test_close_paseo_refuses_unpushed(hub, repo, paseo, spawned, capsys):
 
 def test_close_paseo_dirty_and_snapshot(hub, repo, paseo, capsys):
     (repo / 'user.txt').write_text('사용자 파일\n', encoding='utf-8')   # 띄우기 전부터 있던 사용자 파일
-    assert spawn(Claude(), '--hub', str(hub), '--cwd', str(repo), '--name', PNAME, '--engine', 'codex') == 0
+    assert spawn(Claude(), '--hub', str(hub), '--cwd', str(repo), '--name', PNAME, '--engine', 'paseo-codex') == 0
     (repo / 'new.py').write_text('x\n')                # 세션이 만든 커밋하지 않은 파일
     assert close(Claude(), hub, PNAME) == 2
     assert 'new.py' in capsys.readouterr().err and not paseo.did('stop')
@@ -1087,7 +1087,7 @@ def test_close_paseo_non_git_folder(hub, tmp_path, paseo):
                                    ['--cwd', '/elsewhere'], ['--workspace=wks_x'], ['--title', 'other']])
 def test_spawn_paseo_refuses_placement_args(hub, repo, paseo, extra, capsys):
     """폴더와 workspace, 제목은 lk 가 정한다. worktree 에서 일할 세션은 worktree 를 만들어 --cwd 로 준다."""
-    assert spawn(Claude(), '--hub', str(hub), '--cwd', str(repo), '--name', PNAME, '--engine', 'codex', '--', *extra) == 2
+    assert spawn(Claude(), '--hub', str(hub), '--cwd', str(repo), '--name', PNAME, '--engine', 'paseo-codex', '--', *extra) == 2
     assert '--cwd' in capsys.readouterr().err and not paseo.did('run')
 
 
@@ -1095,7 +1095,7 @@ def test_spawn_paseo_records_where_paseo_put_it(hub, repo, tmp_path, paseo, caps
     other = tmp_path / 'other'
     other.mkdir()
     paseo.run_cwd = str(other)
-    assert spawn(Claude(), '--hub', str(hub), '--cwd', str(repo), '--name', PNAME, '--engine', 'codex') == 0
+    assert spawn(Claude(), '--hub', str(hub), '--cwd', str(repo), '--name', PNAME, '--engine', 'paseo-codex') == 0
     assert str(other) in capsys.readouterr().err
     [s] = json.loads((hub / '.lanekeeper' / 'tasks' / 'T-20261126-01.json').read_text(encoding='utf-8'))['sessions']
     assert s['cwd'] == str(other) and s['git_at_spawn'] is None, '다른 폴더의 띄울 때 상태를 빼지 않는다'
@@ -1211,7 +1211,7 @@ def test_spawn_resident_refuses_scope(roster_hub, args, capsys):
 
 def test_spawn_paseo_scope_warns(hub, repo, paseo, capsys):
     """Paseo 엔진에는 lanekeeper 훅이 돌지 않는다. 경고하고 기록에는 남긴다."""
-    assert spawn(Claude(), '--hub', str(hub), '--cwd', str(repo), '--name', PNAME, '--engine', 'codex',
+    assert spawn(Claude(), '--hub', str(hub), '--cwd', str(repo), '--name', PNAME, '--engine', 'paseo-codex',
                  '--scope', 'src') == 0
     err = capsys.readouterr().err
     assert '경고' in err and '훅' in err and 'codex' in err
@@ -1282,7 +1282,7 @@ def test_verify_picks_session(hub, moved, tmp_path, capsys):
 
 
 def test_verify_paseo_session_uses_launch_folder(hub, repo, paseo, capsys):
-    assert spawn(Claude(), '--hub', str(hub), '--cwd', str(repo), '--name', PNAME, '--engine', 'codex',
+    assert spawn(Claude(), '--hub', str(hub), '--cwd', str(repo), '--name', PNAME, '--engine', 'paseo-codex',
                  '--verify', FAIL) == 0
     assert verify(Claude(), hub, 'T-20261126-01') == 1
     assert [r['exit'] for r in runs(repo)] == [3]
@@ -1415,6 +1415,10 @@ def skill_home(tmp_path, monkeypatch, hub):
         folder = base / '.claude' / 'skills' / key
         folder.mkdir(parents=True)
         (folder / 'SKILL.md').write_text('PRIVATE INSTRUCTIONS ' + key, encoding='utf-8')
+    import lk_codex as cx
+    monkeypatch.setattr(cx, 'start', lambda *args: None)
+    original = cx.shutil.which
+    monkeypatch.setattr(cx.shutil, 'which', lambda name, *a, **kw: 'codex' if name == 'codex' else original(name, *a, **kw))
     sk.init(None)
     return sk
 
@@ -1441,11 +1445,17 @@ def test_session_profiles_are_independent(skill_home, hub, repo):
         rec = json.loads((hub / '.lanekeeper/tasks' / ('T-20261114-0%d.json' % i)).read_text(encoding='utf-8'))
         row = rec['sessions'][0]
         assert row['read_only'] and row['skill_profile']['category'] == category
-        assert '--disable-slash-commands' in row['args']
+        if category == 'scene-video':
+            assert row['engine'] == 'codex' and row['via'] == 'direct'
+            assert row['model'] == 'gpt-6.3-astra'
+        else:
+            assert '--disable-slash-commands' in row['args']
         assert 'PRIVATE INSTRUCTIONS' not in str(row)
-    scene, html = [cmd[-1] for cmd in c.did('--bg')]
+    import lk_codex as cx
+    scene = next(cx.sessions(hub))[1]['instructions']
+    html = c.did('--bg')[0][-1]
     assert 'officecli' in scene and 'scene-video' in scene and 'hyperframes' not in scene
-    assert 'hyperframes' in html and 'scene-video' not in html and 'officecli' not in html
+    assert set(json.loads(html.splitlines()[-1])) == {'hyperframes'}
     assert 'hub-sessions' not in scene + html
 
 
@@ -1454,14 +1464,16 @@ def test_single_skill_and_prerequisite(skill_home, hub, repo):
     for i, name in enumerate(['scene-video', 'paseo-advisor'], 1):
         assert spawn(c, '--name', 'task-T20261114-0%d-test' % i, '--cwd', str(repo), '--hub', str(hub),
                      '--skill', name) == 0
-    scene, advisor = [cmd[-1] for cmd in c.did('--bg')]
+    import lk_codex as cx
+    scene = next(cx.sessions(hub))[1]['instructions']
+    advisor = c.did('--bg')[0][-1]
     assert 'scene-video' in scene and 'officecli' not in scene
     assert advisor.index('"paseo"') < advisor.index('"paseo-advisor"')
 
 
 @pytest.mark.parametrize('flags', [
     ['--skill', 'humanizer'], ['--skill', 'hub-sessions'], ['--skill', 'does-not-exist'],
-    ['--category', 'missing'], ['--category', 'document', '--engine', 'codex'],
+    ['--category', 'missing'], ['--category', 'document', '--engine', 'claude'],
     ['--category', 'document', '--', '--plugin-dir', '/other'], []
 ])
 def test_no_silent_fallback_to_global_skills(skill_home, hub, repo, flags, monkeypatch):
@@ -1478,7 +1490,8 @@ def test_local_classification_keeps_query_private(skill_home, hub, repo, monkeyp
     c = Claude()
     assert spawn(c, '--name', 'task-T20261114-01-a', '--cwd', str(repo), '--hub', str(hub),
                  '--task', 'PRIVATE BRIEF') == 0
-    assert 'scene-video' in c.did('--bg')[0][-1]
+    import lk_codex as cx
+    assert 'scene-video' in next(cx.sessions(hub))[1]['instructions']
     assert 'PRIVATE BRIEF' not in (hub / '.lanekeeper/tasks/T-20261114-01.json').read_text(encoding='utf-8')
 
 
@@ -1541,3 +1554,61 @@ def test_embedding_never_follows_redirects(skill_home, monkeypatch):
     MockHTTP.status = 200
     with pytest.raises(ValueError, match='차원'):
         skill_home.embed(options, ['hello'])
+
+
+def test_direct_document_session(skill_home, hub, repo, paseo, monkeypatch, capsys):
+    import lk_codex as cx
+    def nope(*args):
+        raise AssertionError('no Claude or Paseo process')
+    messages = []
+    monkeypatch.setattr(cx, 'start', lambda path, msg: messages.append((path, msg)))
+    assert lk.main(['spawn', '--name', PNAME, '--cwd', str(repo), '--hub', str(hub), '--category',
+                    'document', '--message', 'first', '--read-only'], claude=nope, paseo=nope) == 0
+    path, first = messages.pop()
+    row = cx.load(path)
+    assert first == 'first' and row['via'] == 'direct'
+    assert row['model'] == 'gpt-6.3-astra' and row['effort'] == 'high'
+    assert 'chan-humanizer' in row['instructions'] and 'officecli' in row['instructions']
+    assert 'scene-video' not in row['instructions']
+    assert 'skills.include_instructions=false' in cx.args(row) and 'read-only' in cx.args(row)
+    row.update(status='idle', thread_id='a0b12340-1111-4861-b630-68ed9c616268', reply='hello')
+    cx.save(path, row)
+    assert cx.args(row)[-3:] == ['resume', row['thread_id'], '-']
+    capsys.readouterr()
+    assert lk.main(['status', PNAME, '--hub', str(hub)], claude=nope, paseo=nope) == 0
+    status = json.loads(capsys.readouterr().out)
+    assert status['reply'] == 'hello' and 'instructions' not in status
+    assert lk.main(['send', row['id'], 'second', '--hub', str(hub)], claude=nope, paseo=nope) == 0
+    assert messages == [(path, 'second')]
+    assert lk.main(['close', PNAME, '--hub', str(hub)], claude=nope, paseo=nope) == 0
+    assert closed(hub)[0]['via'] == 'codex' and not list(cx.sessions(hub))
+
+
+def test_custom_group_defaults_and_transitive_lock(skill_home, hub, repo, monkeypatch):
+    from types import SimpleNamespace
+    sk = skill_home
+    cfg = sk.load(sk.location())
+    cfg['categories']['custom'] = dict(description='custom', skills=['paseo-advisor'])
+    cfg['requires']['paseo-advisor'] = ['scene-video']
+    sk.location().write_text(json.dumps(cfg))
+    profile = sk.location().parent / 'groups' / 'custom.json'
+    profile.write_text(json.dumps(dict(engine='codex', model='fixture-model', effort='medium',
+                                       instructions='fixture instructions')))
+    a = SimpleNamespace(category='custom', skill=[], engine=None, task=None, effort=None, model=None)
+    selected = sk.plan(a, hub)
+    assert selected['engine'] == 'codex' and selected['model'] == 'fixture-model'
+    assert selected['effort'] == 'medium' and 'fixture instructions' in sk.prompt(selected)
+    a.model = 'override'
+    assert sk.plan(a, hub)['model'] == 'override'
+    a.engine = 'claude'
+    with pytest.raises(ValueError, match='codex'):
+        sk.plan(a, hub)
+
+
+def test_direct_codex_hub(skill_home, hub, monkeypatch):
+    calls = []
+    monkeypatch.setattr(subprocess, 'call', lambda args, cwd, env: calls.append(args) or 0)
+    assert lk.main(['hub', '--engine', 'codex', '--hub', str(hub)]) == 0
+    [cmd] = calls
+    assert 'skills.include_instructions=false' in cmd
+    assert 'hub-sessions' in cmd[-1] and 'officecli' not in cmd[-1]

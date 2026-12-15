@@ -1,0 +1,6 @@
+{
+  "engine": "claude",
+  "model": "sonnet",
+  "effort": "high",
+  "instructions": "승인된 프로젝트의 변경 사항과 기존 점검 결과를 검토한다. 수정 뒤 해당 검사를 반복하고 미확인 범위를 명시한다."
+}

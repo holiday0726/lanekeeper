@@ -1,0 +1,6 @@
+{
+  "engine": "claude",
+  "model": "sonnet",
+  "effort": "high",
+  "instructions": "코드 그래프에서 변경 지점과 호출자를 확인한다. 규모에 맞게 기획, 계획, 격리 작업, 테스트와 구현 단계를 고른다. 검증 결과를 기록하고 커밋이나 PR 요청이 있을 때 git-message를 적용한다."
+}

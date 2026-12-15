@@ -1,0 +1,6 @@
+{
+  "engine": "claude",
+  "model": "sonnet",
+  "effort": "high",
+  "instructions": "hyperframes의 렌더 규약을 먼저 확인한다. 명령은 hyperframes-cli, 효과 검색은 hyperframes-registry, 음원과 소스 준비는 media-use를 따른다. 영상 유형별 전문가 한 개부터 선택한다. 검사 후 대표 프레임과 최종본의 자막, 싱크를 확인한다. scene-video와 섞지 않는다."
+}

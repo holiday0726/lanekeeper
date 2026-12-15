@@ -1,0 +1,6 @@
+{
+  "engine": "claude",
+  "model": "sonnet",
+  "effort": "high",
+  "instructions": "기존 목록을 검색하고 출처와 의존성을 확인한다. 신규 제작이나 설치 후 독립 호출과 묶음 호출을 따로 검증한다."
+}

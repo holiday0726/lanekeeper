@@ -1,0 +1,6 @@
+{
+  "engine": "claude",
+  "model": "sonnet",
+  "effort": "high",
+  "instructions": "웹사이트 제작에는 Claude Design을 사용한다. 먼저 기존 Claude Design 시안과 내보낸 파일을 확인한다. 새 시안이 필요하면 연결된 Claude Design에서 레이아웃과 모바일 상태를 설계한다. 연결이 없으면 그 사실을 알리고 시안이나 연결을 요청한다. 이때 요구사항과 디자인 브리프는 정리할 수 있다. frontend-design을 Claude Design으로 간주하지 않는다."
+}
