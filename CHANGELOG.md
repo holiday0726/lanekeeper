@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.11.0 (2026-12-15)
+
+- Start a management session with `lk hub` or `lk hub --engine codex`. Preview worker skills with `lk skills route` and select them with `--category`, `--skill` or `--task`.
+- Set the model, effort and instructions for each group in `~/.lanekeeper/groups/`. Document work and groups containing scene-video require Codex.
+- `lk spawn --engine codex` now starts Codex CLI directly. Use `lk status`, `lk send` and `lk close` to manage the thread. Existing Paseo callers must switch to `--engine paseo-codex`.
+- Direct Codex workers support `--read-only` and reject Claude's `--scope`. See the [usage guide](README.md#start-with-codex) or [한국어 사용법](README.ko.md#codex로-시작하기).
+
 ## 0.10.1 (2026-12-15)
 
 The hub template calls the `chan-humanizer:chan-humanizer` skill from the [chan-humanizer](https://github.com/holiday0726/chan-humanizer) plugin in place of `addy-skills:humanizer`. Install it with `claude plugin install chan-humanizer --marketplace holiday0726/chan-humanizer`, then call `/lanekeeper:update` in the hub session to pull in the new template lines ([Updating](https://github.com/holiday0726/lanekeeper/blob/main/README.md#updating), [한국어](https://github.com/holiday0726/lanekeeper/blob/main/README.ko.md#업데이트)). If you already changed those two lines in the hub folder by hand, the update shows `CLAUDE.md` for you to merge by hand.
