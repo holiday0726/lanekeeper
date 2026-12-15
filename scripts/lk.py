@@ -499,7 +499,7 @@ def write_limits(a, cwd):
 
 def describe_limits(limits):
     if limits.get('read_only'):
-        return '. 읽기 전용(쓰기를 lane_guard 가 막는다)'
+        return '. 읽기 전용 요청'
     if limits.get('scope'):
         return '. 쓰기 범위 %s' % ', '.join(limits['scope'])
     return ''
