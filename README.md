@@ -41,11 +41,11 @@ lk status "$name"
 
 ### When to resume or split a session
 
-Use `lk send` to keep investigating the same error or revise a previous answer. Split tasks when you need to verify or resume them independently. If you move from review to editing, start a new session with write access.
+Use `lk send` to keep investigating the same error or revise a previous answer. Split tasks when you need to verify or resume them independently. When a review session has read access only, start a new session with write access to make edits.
 
 For direct Codex sessions, find the name or ID with `lk list` and read that session's report with `lk status NAME`. Save any report you need before sending another request, which clears `reply`. When the review is complete and the session is `idle` again, run `lk close "$name"`. Codex keeps the transcript. Use a new name for any further work.
 
-See [how to resume and verify one task independently, with token counts and response times](docs/session-strategy.ko.md) (in Korean).
+LaneKeeper shortens repeated instructions only when local records confirm that the previous turn finished in the same thread and that the settings and skills still match. Cache hits are not guaranteed. See [session examples and measurements](docs/session-strategy.ko.md) (in Korean).
 
 ## Choose skills for a session
 
@@ -82,7 +82,7 @@ lk skills route --task "Edit the wording of a proposal"
 
 Pass a short summary without sensitive details to `--task`. LaneKeeper selects the `execution_mode` automatically. For a compound request, preview the plan with `lk skills explain` and assign each task separately. The preview starts no workers. Pass the actual Codex assignment with `--message`.
 
-`--category` and `--skill` work without an embedding server. If you omit the category and LaneKeeper does not split the request into subtasks, LaneKeeper sends the summary and group descriptions to a local embedding server. The default is `bge-m3-ko` at `127.0.0.1:8765`. If the result is ambiguous, specify a category.
+`--category` and `--skill` work without an embedding server. For automatic selection, LaneKeeper sends the summary and group descriptions to a local embedding server only if its rules cannot split or classify the request. The default is `bge-m3-ko` at `127.0.0.1:8765`. If the result is ambiguous, specify a category.
 
 | Group | Default engine | What the worker does |
 |---|---|---|
@@ -105,7 +105,7 @@ lk spawn --name task-T20261215-04-prose --cwd "$PWD" --category document \
   --engine antigravity --message "README.ko.md의 첫 문단을 다듬어 답변으로 보여 줘."
 ```
 
-Group settings and catalog updates apply to new assignments. If a file assigned to an open Codex session disappears, `lk send` refuses to resume even if the skill was optional. Notify the hub, restore any required files, check the paths with `lk skills explain` and start a new session.
+Group settings and catalog updates apply to new assignments. To switch skills, preview the new selection and start a new session. If an assigned skill file disappears from its original path, `lk send` refuses to resume even if the skill was optional. Notify the hub, restore any required files, check the paths with `lk skills explain` and start a new session.
 
 See [group settings and changes to assigned skills](docs/session-skills.md#카탈로그를-바꾼-뒤) (in Korean). Set [write permissions](#write-scope) separately.
 
@@ -127,7 +127,7 @@ The hub starts a worker and sends an assignment marked `[배정]`. The opening l
 
 When the worker sends a report marked `[보고]`, the hub records the outcome in `STATUS.md`. It forwards any `[질문]` line to `decisions.json` for the user to answer. Both appear on the dashboard.
 
-The diagram shows a Claude session. You can join it with `claude attach <name>` to refine a draft. The worker includes your decisions in its report. For Codex, continue the conversation with `lk send`.
+For a Claude session like the one in the diagram, read recent output with `claude logs NAME` or join with `claude attach NAME` to refine a draft. The worker includes your decisions in its report. For Codex, continue the conversation with `lk send`.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/en/flow-dark.png">
@@ -247,7 +247,7 @@ claude plugin install lanekeeper@lanekeeper
 claude plugin details lanekeeper@lanekeeper     # installed if it shows Skills (2), Hooks (2)
 ```
 
-The marketplace points to that folder, so do not move it. The plugin runs from a copy made under `~/.claude/plugins/cache/` at install time, so to update, run `git pull` there and then the two commands in [Updating](#updating), or `/lanekeeper:update`. For a PC without internet access, carry over `git bundle create ../lanekeeper.bundle HEAD main` and clone the bundle there.
+Keep the clone in place. The marketplace points to it, and Claude Code runs a copy under `~/.claude/plugins/cache/`. Follow the [update steps for a local clone](#updating). For a PC without internet access, carry over `git bundle create ../lanekeeper.bundle HEAD main` and clone the bundle there.
 
 ## Addy-skills (optional)
 

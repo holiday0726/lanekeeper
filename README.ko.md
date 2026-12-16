@@ -45,13 +45,13 @@ lk status "$name"
 
 Codex를 직접 실행했다면 `lk list`에서 이름이나 ID를 찾고 `lk status NAME`으로 해당 세션의 보고를 읽습니다. 다음 요청을 보내면 `reply`가 비워지므로 보관할 보고는 먼저 저장하세요. 검토를 마치고 다시 `idle`이 되면 `lk close "$name"`으로 닫습니다. Codex 대화 기록은 남지만 닫은 세션의 후속 작업에는 새 이름을 씁니다.
 
-[한쪽만 재개하고 검증하는 예와 실측 결과](docs/session-strategy.ko.md)에서 세션을 나눴을 때의 입력 토큰 수와 응답 시간을 비교할 수 있습니다.
+LaneKeeper는 로컬 기록에서 같은 스레드의 직전 요청이 끝났음을 확인하고 설정과 스킬이 그대로일 때만 반복 지침을 줄입니다. 캐시 적중은 보장되지 않습니다. [세션 재개 예시와 실측 결과](docs/session-strategy.ko.md)에서 입력 토큰 수와 응답 시간을 비교할 수 있습니다.
 
 ## 세션별 스킬 배정
 
 LaneKeeper의 [기본 설정](scripts/skill-profiles.json)에는 그룹 7개가 있습니다. 별도 카탈로그 없이 사용자 설정을 만들려면 `lk skills init`을 실행하세요. 그룹에 필요한 스킬 파일은 따로 준비해야 합니다.
 
-### 선택 사항인 chan-skills 카탈로그 설치
+### chan-skills 카탈로그 설치 (선택)
 
 [chan-skills](https://github.com/holiday0726/chan-skills)를 쓰면 기본 그룹을 포함해 총 16개 그룹을 쓸 수 있습니다. Git을 설치하고 신뢰하는 공개 GitHub 저장소의 HTTPS 주소만 사용하세요. 주소에 인증 정보를 넣지 마세요.
 
@@ -82,7 +82,7 @@ lk skills route --task "제안서 문체를 다듬어 줘"
 
 `--task`에 민감정보를 뺀 짧은 요약을 쓰면 lk가 `execution_mode`를 자동으로 정합니다. 복합 요청은 `lk skills explain`으로 배정안을 확인하고 하위 작업마다 따로 배정하세요. 하위 작업은 자동으로 실행되지 않습니다. Codex에 보낼 실제 배정문은 `--message`에 씁니다.
 
-`--category`나 `--skill`을 지정하면 임베딩 서버 없이 쓸 수 있습니다. 묶음을 생략하고 요청이 하위 작업으로 나뉘지 않으면 로컬 임베딩 서버에 요약과 묶음 설명을 보냅니다. 기본값은 `127.0.0.1:8765`의 `bge-m3-ko`입니다. 분류 결과가 모호하면 묶음을 직접 지정하세요.
+`--category`나 `--skill`을 지정하면 임베딩 서버 없이 쓸 수 있습니다. 자동 선택 시에는 규칙으로 요청을 나누거나 분류할 수 없을 때만 로컬 임베딩 서버에 요약과 묶음 설명을 보냅니다. 기본값은 `127.0.0.1:8765`의 `bge-m3-ko`입니다. 분류 결과가 모호하면 묶음을 직접 지정하세요.
 
 | 묶음 | 기본 실행 환경 | 작업에 쓰는 스킬과 지침 |
 |---|---|---|
@@ -105,7 +105,7 @@ lk spawn --name task-T20261215-04-prose --cwd "$PWD" --category document \
   --engine antigravity --message "README.ko.md의 첫 문단을 다듬어 답변으로 보여 줘."
 ```
 
-그룹 설정과 카탈로그 갱신은 새 배정부터 적용됩니다. 열린 Codex 세션에서 배정한 스킬 파일이 사라지면 선택 스킬이라도 `lk send`가 재개를 거부합니다. 누락을 허브에 알리고 필수 파일을 복구한 뒤 `lk skills explain`으로 경로를 확인하고 새 세션에 배정하세요.
+그룹 설정과 카탈로그 갱신은 새 배정부터 적용됩니다. 스킬을 교체하려면 배정안을 확인하고 새 세션을 여세요. 배정한 스킬 파일이 원래 경로에서 사라지면 선택 스킬이라도 `lk send`가 재개를 거부합니다. 누락을 허브에 알리고 필수 파일을 복구한 뒤 `lk skills explain`으로 경로를 확인하고 새 세션에 배정하세요.
 
 [그룹 설정과 스킬 변경 절차](docs/session-skills.md#카탈로그를-바꾼-뒤)에서 기존 세션이 참조하는 파일을 확인하세요. 쓰기 권한은 [쓰기 범위](#쓰기-범위)에서 별도로 정합니다.
 
@@ -127,7 +127,7 @@ lk spawn --name task-T20261215-04-prose --cwd "$PWD" --category document \
 
 작업 세션이 `[보고]`를 보내면 허브가 결과를 `STATUS.md`에 기록합니다. 보고에 `[질문]`이 있으면 허브는 사용자가 답할 수 있도록 `decisions.json`에 옮깁니다. 결과와 질문은 대시보드에서 확인할 수 있습니다.
 
-아래 그림은 Claude 세션에서 시안을 다듬는 예입니다. 사용자가 `claude attach <이름>`으로 참여하면 작업 세션이 합의한 내용을 보고에 담습니다. Codex에서는 `lk send`로 대화를 이어갑니다.
+아래 그림처럼 Claude 세션에서 시안을 다듬을 때는 `claude logs NAME`으로 최근 출력을 확인합니다. `claude attach NAME`으로 참여하면 작업 세션이 합의한 내용을 보고에 담습니다. Codex에서는 `lk send`로 대화를 이어갑니다.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/ko/flow-dark.png">
@@ -245,7 +245,7 @@ claude plugin install lanekeeper@lanekeeper
 claude plugin details lanekeeper@lanekeeper     # Skills (2), Hooks (2) 가 보이면 설치된 것
 ```
 
-마켓플레이스가 그 폴더를 가리키니 옮기지 않습니다. 플러그인은 설치할 때 `~/.claude/plugins/cache/` 로 복사한 사본으로 돌아가므로, 새 판은 그 폴더에서 `git pull` 한 뒤 [업데이트](#업데이트)의 두 명령이나 `/lanekeeper:update` 로 받습니다. 인터넷이 없는 PC 에는 `git bundle create ../lanekeeper.bundle HEAD main` 으로 만든 묶음을 옮겨 clone 합니다.
+마켓플레이스가 복제한 폴더를 가리키므로 그 폴더를 옮기지 마세요. Claude Code는 `~/.claude/plugins/cache/`에 복사한 플러그인을 실행합니다. 새 버전을 받으려면 [로컬 복제본 업데이트 절차](#업데이트)를 따르세요. 인터넷이 없는 PC 에는 `git bundle create ../lanekeeper.bundle HEAD main` 으로 만든 묶음을 옮겨 clone 합니다.
 
 ## Addy-skills (선택)
 
