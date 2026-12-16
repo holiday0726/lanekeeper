@@ -8,6 +8,7 @@ import re
 import subprocess
 import shutil
 import lk_codex
+import lk_compound
 from types import SimpleNamespace
 
 NAME = re.compile(r'[a-zA-Z0-9][a-zA-Z0-9_.-]*')
@@ -172,6 +173,11 @@ def classify(cfg, task, cwd=None):
                 r'hyperframes|html 영상', task, re.I) and 'scene-video' in cfg['categories']:
             return 'scene-video'
 
+    # An explicit request to write a plan document is a single deliverable.
+    if 'document' in cfg['categories'] and re.search(
+            r'계획서(?:를)?\s*작성(?:해\s*(?:줘|주세요)?|해줘요|하세요|해라|부탁해)?[.!?\s]*$', task):
+        return 'document'
+
     keys = list(cfg['categories'])
     opt = cfg['embedding']
     try:
@@ -231,13 +237,33 @@ def graph_order(names, requires, weights):
     return [names[i] for i in sorted(range(len(names)), key=lambda i: -scores[i])]
 
 
-def plan(a, hub, management=False):
+def plan(a, hub, management=False, *, preview=False):
     path = location()
     cfg = load(path if path.exists() else Path(__file__).with_name('skill-profiles.json'))
-    files = skill_files(cfg, hub, management)
     summary = getattr(a, 'task', None)
     if summary is not None and (not summary.strip() or len(summary) > 1000):
         raise ValueError('작업 요약은 1~1000자로 준다')
+    if summary and not (management or a.category or a.skill):
+        parts = lk_compound.decompose(summary)
+        if parts:
+            if not preview:
+                raise ValueError('복합 요청은 한 세션에 배정할 수 없다. lk skills explain --task "민감정보를 뺀 분류용 요약" 확인 후 '
+                                 '작업별 lk spawn --category <category> --task "개별 요약" 실행. 계획은 --read-only')
+
+            files = skill_files(cfg, hub, False)
+
+            def select(category, task):
+                child = SimpleNamespace(**vars(a))
+                child.category, child.task = category, task
+                return _profile(child, cfg, files.copy(), False)
+
+            conditional = group_defaults('document').get('conditional', {}) if parts[1] else {}
+            return lk_compound.build(summary, parts, select, conditional)
+    return _profile(a, cfg, skill_files(cfg, hub, management), management)
+
+
+def _profile(a, cfg, files, management):
+    summary = getattr(a, 'task', None)
     required, weights = set(), {}
     selection = 'management'
     if management and any(getattr(a, k, None) for k in ('skill', 'category', 'task')):
@@ -352,7 +378,16 @@ def prompt(selection):
         role = ('You are the management hub. Delegate execution via lk spawn --category NAME or --task SUMMARY. '
                 'Use only management skills. Never load worker skill instructions here. '
                 'Pass --model before any separator. Do not use passthrough flags. '
-                'Call lk skills route --task SUMMARY for uncertain categories.')
+                'Use lk skills explain --task with a sanitized routing summary preserving targets, order, '
+                'conditions and prohibitions. Omit secrets, personal data and private paths. '
+                'Give workers only their own task and verified inputs. Keep delivery details in the hub. '
+                'For kind=compound, check hub.checks (prior context, targets, folders and permissions). '
+                'Spawn each ready task separately using its category, task, engine and scope. '
+                'Parallelize independent tasks in isolated workspaces. Pass --read-only for plans. '
+                'Verify each depends_on result before handing it to the dependent worker. '
+                'Only the hub may perform hub.deliveries after verifying each document and authorization. '
+                'Never deliver if prohibited or hub.deliveries is empty. '
+                'Confirm each destination and report links or blockers.')
     else:
         role = ('Wait for the hub assignment. Use only the listed skills for this session. '
                 'Read the matching bundle first, then only relevant SKILL.md files and prerequisites. '
