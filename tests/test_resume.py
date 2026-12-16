@@ -64,6 +64,8 @@ def session(tmp_path, monkeypatch):
             test.calls.append((self.cmd, prompt))
             if not log.exists():
                 append('session_meta', id=str(uuid.uuid4()) if test.result == 'wrong-meta' else thread)
+            else:
+                append('event_msg', type='thread_settings_applied', thread_id=thread)
             turn = str(uuid.uuid4())
             append('event_msg', type='task_started', turn_id=turn)
             append('response_item', type='message', role='user',
@@ -72,7 +74,26 @@ def session(tmp_path, monkeypatch):
             append('response_item', type='message', role='user' if test.result != 'echo' else 'assistant',
                    content=[dict(type='input_text', text=prompt)])
             append('event_msg', type='item_completed', item=dict(type='UserMessage'))
-            append('token_usage_record', thread_id=thread, turn_token_usage=dict(input_tokens=5))
+            # Reduced from the 2026-12-16 exec rollout. One record per model call,
+            # including the call before the tool output, not just one per turn.
+            usage = dict(thread_id=thread, turn_id=turn, session_id=thread, root_turn_id=turn,
+                         usage=dict(input_tokens=5), turn_token_usage=dict(input_tokens=5))
+            if test.result == 'wrong-usage-turn':
+                usage['turn_id'] = str(uuid.uuid4())
+            if test.result == 'missing-usage-thread':
+                del usage['thread_id']
+            if test.result == 'tool':
+                append('response_item', type='custom_tool_call')
+                append('token_usage_record', **usage)
+                append('event_msg', type='item_completed', item=dict(type='CommandExecution'))
+                append('response_item', type='custom_tool_call_output')
+                append('event_msg', type='token_count')
+                append('response_item', type='message', role='developer')
+                append('world_state', full=False)
+            append('event_msg', type='item_completed', item=dict(type='AgentMessage'))
+            append('response_item', type='message', role='assistant')
+            append('token_usage_record', **usage)
+            append('event_msg', type='token_count')
             if test.result == 'compact':
                 append('compacted', message='summary')
             if test.result == 'rewrite':
@@ -118,6 +139,30 @@ def test_first_full_then_repeated_short_resume(session, monkeypatch, capsys):
     status = json.loads(capsys.readouterr().out)
     assert '_resume' not in status and 'instructions' not in status
     assert status['total_usage']['input_tokens'] == 15
+
+
+def test_exec_resume_with_interleaved_usage_records(session):
+    s = session
+    s.send(s.inline + '\n\nfirst')
+    s.result = 'tool'
+    for message in ('second', 'third'):
+        prompt = s.send(message)
+        assert prompt.startswith('Continue') and prompt.endswith(message)
+        assert 'Discard earlier inline' not in prompt and 'SKILL.md' not in prompt
+        assert cx.load(s.path)['_resume']['size'] == s.log.stat().st_size
+    records = [json.loads(line) for line in s.log.read_bytes().splitlines()]
+    assert sum(event['type'] == 'token_usage_record' for event in records) == 5
+
+
+@pytest.mark.parametrize('result', ['wrong-usage-turn', 'missing-usage-thread'])
+def test_unattributed_usage_cannot_confirm_context(session, result):
+    s = session
+    s.result = result
+    s.send(s.inline + '\n\nfirst')
+    assert '_resume' not in cx.load(s.path)
+    s.result = 'ok'
+    assert s.send().startswith(s.instructions)
+    assert s.send().startswith('Continue')
 
 
 @pytest.mark.parametrize('change', ['bundle', 'skill', 'missing', 'permission', 'instruction', 'thread',

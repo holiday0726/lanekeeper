@@ -91,6 +91,11 @@ def _confirmed(stream, thread, prompt, previous):
         kind, payload = record['type'], record['payload']
         if kind == 'session_meta' or payload.get('thread_id', thread) != thread:
             return None
+        # exec can record usage after each model call, including before tool output.
+        # Hash those lines, but only ignore accounting attached to the active turn.
+        if (kind == 'token_usage_record' and active and turn
+                and payload.get('thread_id') == thread and payload.get('turn_id') == turn):
+            continue
         event = payload.get('type', '')
         if kind == 'event_msg' and event == 'task_started':
             if previous and (active or complete):
@@ -105,7 +110,7 @@ def _confirmed(stream, thread, prompt, previous):
             seen = (active and len(content) == 1 and content[0]['type'] == 'input_text'
                     and content[0]['text'] == prompt)
             complete = False
-        elif (kind not in ('event_msg', 'response_item', 'turn_context', 'world_state', 'token_usage_record')
+        elif (kind not in ('event_msg', 'response_item', 'turn_context', 'world_state')
               or 'compact' in event or event in ('thread_rolled_back', 'turn_aborted', 'turn_failed', 'error')):
             active = seen = complete = False
             if previous:
