@@ -17,14 +17,46 @@ _RELOAD = ('Discard earlier inline bundle text. Read the current matching bundle
 _UNKNOWN = (OSError, ValueError, TypeError, KeyError, AttributeError, IndexError, RecursionError)
 
 
+def selected_skills(instructions):
+    # Only prompt_parts' final path map is authoritative, even after a catalog sync.
+    try:
+        skills = json.loads(instructions.splitlines()[-1])
+    except _UNKNOWN:
+        return {}
+    return skills if isinstance(skills, dict) else {}
+
+
+def _skill_path(source):
+    if isinstance(source, str):
+        path = Path(source)
+        if path.is_absolute() and '..' not in path.parts and path.name == 'SKILL.md':
+            return path
+
+
+def check_skills(skills):
+    missing = []
+    for name, source in skills.items():
+        path = _skill_path(source)
+        if path is None:
+            continue
+        try:
+            if path.is_file() and path.resolve(strict=True) == path:
+                continue
+        except (OSError, RuntimeError, ValueError):
+            pass
+        missing.append(name)
+    if missing:
+        raise ValueError('세션에 배정된 스킬 누락: ' + ', '.join(missing) + '. lk spawn으로 새로 배정하세요.')
+
+
 def _fingerprint(row, instructions, skills, inline):
     # Reuse the inline reader's no-follow and regular-file checks for every selected file.
     settings = [instructions, row['cwd'], row['read_only'], row['model'], row['effort'],
                 os.environ.get('CODEX_HOME')]
     digest = hashlib.sha256(json.dumps(settings).encode())
     for name, source in skills.items():
-        path = Path(source)
-        if not path.is_absolute() or '..' in path.parts or path.name != 'SKILL.md':
+        path = _skill_path(source)
+        if path is None:
             return None
         data = lk_inline._read(path, 1024 * 1024)
         if not data:
@@ -138,24 +170,26 @@ def prompt(row, text):
         instructions += ('\nThe earlier direct-mode shortcut no longer applies. Follow group and bundle '
                          'rules and use the code graph first for codebase investigation or changes.')
 
-    # prompt_parts ends the durable instructions with the selected path map.
-    skills = {}
+    skills = selected_skills(row['instructions'])
     fingerprint = None
+    retained = False
     try:
-        skills = json.loads(row['instructions'].splitlines()[-1])
-        if not isinstance(skills, dict) or not skills:
-            raise ValueError('unknown skill selection')
-        fingerprint = _fingerprint(row, instructions, skills, inline)
+        if skills:
+            fingerprint = _fingerprint(row, instructions, skills, inline)
         if (resumed and fingerprint and previous and previous['thread'] == row['thread_id']
-                and previous['fingerprint'] == fingerprint
-                and _retained(row['thread_id'], previous)):
-            return _CONTINUE + '\n\n' + text, (fingerprint, previous)
+                and previous['fingerprint'] == fingerprint):
+            retained = _retained(row['thread_id'], previous)
     except _UNKNOWN:
         pass
+    # Recheck after reading the files and rollout, outside the fallback for unverified turns.
+    if row.pop('_check_skills', False):
+        check_skills(skills)
+    if retained:
+        return _CONTINUE + '\n\n' + text, (fingerprint, previous)
     if inline and not fingerprint:
         text = assignment
         instructions += '\n' + _RELOAD
-    elif followup and isinstance(skills, dict) and any(name.startswith('hub-') for name in skills):
+    elif followup and any(name.startswith('hub-') for name in skills):
         instructions += '\n' + _RELOAD
     return instructions + '\n\n' + text, (fingerprint, None)
 

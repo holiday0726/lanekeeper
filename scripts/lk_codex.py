@@ -153,10 +153,14 @@ def start(path, text):
         row = load(path)
         if row['status'] not in ('ready', 'idle', 'error'):
             raise ValueError('실행 중이거나 닫힌 세션이다')
+        if row['status'] != 'ready':
+            skills = lk_resume.selected_skills(row.get('instructions', ''))
+            if skills:
+                lk_resume.check_skills(skills)
+                row['_check_skills'] = True
+            row.pop('_first_chars', None)
         if row['status'] != 'idle':
             row.pop('_resume', None)
-        if row['status'] != 'ready':
-            row.pop('_first_chars', None)
         row.update(status='running', reply='', error='', updated=time.time(), worker_pid=None, cli_pid=None)
         save(path, row)
         try:

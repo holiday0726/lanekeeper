@@ -72,6 +72,15 @@ ROUTES = {
     'web-design': _web_design,
 }
 
+# Only specialists covered by the built-in routes need narrowing. Other
+# defaults belong to the group even when its route infers no specialist.
+SPECIALISTS = {
+    'hyperframes': {'hyperframes-cli', 'hyperframes-registry', 'media-use', 'remotion-to-hyperframes',
+                    'slideshow', 'music-to-video', 'product-launch-video', 'motion-graphics'},
+    'visualization': {'archify', 'anatomy', 'diagram-design', 'visualize'},
+    'skill-tools': {'find-skills', 'skill-creator', 'skill-installer'},
+}
+
 
 def select(category, hint, names, optional, files, deny):
     """Leave explicit options to _profile's normal matching and ranking."""
@@ -86,9 +95,7 @@ def select(category, hint, names, optional, files, deny):
     if (explicit & installed) - {'hyperframes'}:
         inferred.clear()
     # Never infer a name that failed the affirmative mention check above.
-    inferred = {n for n in inferred & installed if n.casefold() not in hint}
+    inferred = {n for n in inferred.intersection(candidates) if n.casefold() not in hint}
     selected = explicit | inferred
-    if category == 'hyperframes':
-        selected.add('hyperframes')
-    return ([n for n in names if n in selected] +
+    return ([n for n in names if n not in SPECIALISTS[category] or n in selected] +
             [n for n in optional if n in inferred and n not in names])

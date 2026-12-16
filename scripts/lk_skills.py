@@ -96,7 +96,7 @@ def group_defaults(name, profile=None):
     relative = Path('groups') / (name + '.json')
     default = Path(__file__).parent / relative
     if default.is_file():
-        cfg.update(load(default))
+        cfg.update(lk_catalog.group_settings(default, excluded=()))
     excluded = profile.get('catalog_exclude')
     if catalog and lk_catalog.public(name, excluded):
         file = Path(catalog) / relative
@@ -104,7 +104,7 @@ def group_defaults(name, profile=None):
             cfg.update(lk_catalog.group_settings(file, excluded))
     user = path.parent / relative
     if user.is_file():
-        cfg.update(load(user))
+        cfg.update(lk_catalog.group_settings(user, excluded=()))
     return lk_catalog.expand(cfg, catalog) if catalog else cfg
 
 
@@ -278,6 +278,7 @@ def plan(a, hub, management=False, *, preview=False):
 def _profile(a, cfg, files, management):
     summary = getattr(a, 'task', None)
     required, weights = set(), {}
+    fallback = []
     preference = None
     selection = 'management'
     if management and any(getattr(a, k, None) for k in ('skill', 'category', 'task')):
@@ -311,6 +312,7 @@ def _profile(a, cfg, files, management):
         policy = group_defaults(category)
         required.update(policy.get('required', []))
         conditional = policy.get('conditional', {})
+        triggers = policy.get('optional_triggers', {})
         hint = (summary or getattr(a, 'message', None) or '').casefold()
         names = [n for n in item['skills'] if n != '없음' and n not in conditional]
         optional = [n for n in item.get('optional', []) if n != '없음' and n not in conditional]
@@ -333,18 +335,24 @@ def _profile(a, cfg, files, management):
             names = [n for n in names if n not in stages or n.casefold() in hint or re.search(stages[n], hint)]
         names.extend(sorted(required - set(names)))
         from lk_intent import requested
-        for n, words in conditional.items():
-            hits = [w for w in words if requested(hint, w)]
-            if hits:
-                names.append(n)
-                required.add(n)
-                weights[n] = 2. + max(map(len, hits))
-        for n in optional:
+        for rules, mandatory in ((conditional, True), (triggers, False)):
+            for n, words in rules.items():
+                hits = [w for w in words if requested(hint, w)]
+                if hits:
+                    if n not in names:
+                        names.append(n)
+                    if mandatory:
+                        required.add(n)
+                    weights[n] = max(weights.get(n, 0), 2. + max(map(len, hits)))
+        for n in [*optional, *triggers]:
             if n not in names and requested(hint, n):
                 names.append(n)
                 weights[n] = 3.
         if preference and no_defaults and not weights:
-            names.extend(n for n in optional if n not in names)
+            # Legacy groups use the entire unmatched list as their defaults.
+            # Keep prerequisite checks for these implicit defaults.
+            fallback = [n for n in optional if n not in names and n not in triggers]
+            names.extend(fallback)
         if not names and not preference:
             raise ValueError('작업 스킬이 없는 묶음: ' + category)
         if bundle in files:
@@ -353,7 +361,7 @@ def _profile(a, cfg, files, management):
         raise ValueError('관리 스킬은 작업 세션에 배정할 수 없다')
     if any(not NAME.fullmatch(n) for n in names):
         raise ValueError('잘못된 스킬 이름')
-    chosen, missing = [], []
+    chosen, missing_reasons = [], {}
     requires = cfg['requires'] if not management else {}
 
     def visit(name, stack):
@@ -361,8 +369,6 @@ def _profile(a, cfg, files, management):
             raise ValueError('순환 의존성: ' + name)
         if name in chosen:
             return
-        if name in deny or name not in files or not files[name].is_file():
-            raise ValueError('미설치 또는 제외된 스킬: ' + name)
         if not management and name in cfg['management']:
             raise ValueError('관리 스킬 의존성: ' + name)
         for dep in requires.get(name, []):
@@ -370,12 +376,18 @@ def _profile(a, cfg, files, management):
         chosen.append(name)
 
     for n in names:
-        if n not in files or n in deny or not files[n].is_file():
-            if n in required or (not management and a.skill):
-                raise ValueError('미설치 또는 제외된 스킬: ' + n)
-            missing.append(n)
-            continue
+        # Validate the whole branch before accepting any of its prerequisites.
+        start = len(chosen)
         visit(n, set())
+        for dep in reversed(chosen[start:]):
+            if dep not in deny and dep in files and files[dep].is_file():
+                continue
+            if n in required or (not management and a.skill) or (n in fallback and dep != n):
+                raise ValueError('미설치 또는 제외된 스킬: ' + dep)
+            reason = '제외' if dep in deny else '미설치'
+            missing_reasons[n] = reason if dep == n else f'선행 스킬 {dep} {reason}'
+            del chosen[start:]
+            break
     if not management and any(k in chosen for k in ('scene-video', 'hub-scene-video')) and any(
             k in chosen for k in ('hyperframes', 'hub-hyperframes')):
         raise ValueError('scene-video 와 HyperFrames 는 별도 세션으로 배정한다')
@@ -414,7 +426,8 @@ def _profile(a, cfg, files, management):
     if not management:
         mode, reason = lk_execution.choose(category, summary, getattr(a, 'message', None))
         profile.update(execution_mode=mode, mode_reason=reason, inline_bundles=lk_inline.describe(skills))
-    return dict(category=category, skills=skills, missing=missing, ranking=ranking,
+    return dict(category=category, skills=skills, missing=list(missing_reasons),
+                missing_reasons=missing_reasons, ranking=ranking,
                 selection=selection, required=sorted(required), matched=sorted(weights), **profile)
 
 

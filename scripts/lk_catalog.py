@@ -269,6 +269,7 @@ def import_bundles(root, cfg, valid_name):
     def candidates(rows):
         return [s for row in rows for s in row.split() if valid_name(s) and public(s, excluded)]
 
+    cfg['catalog_keywords'] = {}
     for key, file in bundles.items():
         text = file.read_text(encoding='utf-8')
         title = re.search(r'^# (.+)$', text, re.M)
@@ -277,11 +278,15 @@ def import_bundles(root, cfg, valid_name):
         if remote and not rows:
             raise ValueError('카탈로그 기본 후보 누락: ' + key)
         words = routes.get('@' + key, [])
-        if not isinstance(words, list):
+        if not isinstance(words, list) or not all(isinstance(w, str) for w in words):
             raise ValueError('잘못된 카탈로그 키워드 목록')
+        words = list(dict.fromkeys(words))
         item = cfg['categories'].setdefault(key, {'description': title[1] if title else key})
         item['description'] += ' ' + ' '.join(words)
-        cfg['keywords'].setdefault(key, []).extend(words)
+        defaults = cfg['keywords'].get(key, [])
+        added = [word for word in words if word not in defaults]
+        cfg['catalog_keywords'][key] = added
+        cfg['keywords'][key] = defaults + added
         item.update(skills=candidates(rows), optional=candidates(optional), bundle=str(file))
     for name, row in reference(root, 'dependencies.json').items():
         if not isinstance(row, dict) or not isinstance(row.get('requires', []), list):
@@ -294,27 +299,52 @@ def import_bundles(root, cfg, valid_name):
             cfg['requires'][name] = deps
 
 
-def preserve(cfg, current):
-    """Replace imported bundles, retaining user groups and legacy routing hints."""
-    for name, value in current.get('categories', {}).items():
-        if cfg['categories'].get(name, {}).get('bundle'):
+def _legacy_keywords(description, words):
+    # Older imports appended route words to the description. The local checkout
+    # may already have changed, so its routes.json cannot identify the old words.
+    # Prefer the longest contiguous match over a shorter personal keyword.
+    matched, length = [], 0
+    for end, word in enumerate(words, 1):
+        if not description.endswith(' ' + word):
             continue
+        start, stop = end, len(description)
+        while start and description.endswith(' ' + words[start - 1], 0, stop):
+            start -= 1
+            stop -= len(words[start]) + 1
+        if len(description) - stop > length:
+            matched, length = words[start:end], len(description) - stop
+    return matched
+
+
+def preserve(cfg, current):
+    """Replace catalog entries while retaining user groups and routing hints."""
+    previous_keywords = current.get('catalog_keywords', {})
+    for name, value in current.get('categories', {}).items():
         if current.get('catalog') and value.get('bundle'):
             old = Path(current['catalog'])
             if any(Path(value['bundle']) == old / folder / ('hub-' + name) / 'SKILL.md'
                    for folder in ('bundles', 'preferences')):
+                if 'catalog_keywords' not in current:
+                    previous_keywords[name] = _legacy_keywords(
+                        value.get('description', ''), current.get('keywords', {}).get(name, []))
                 continue
-        cfg['categories'][name] = value
-    for key in ('requires', 'keywords'):
+        if not cfg['categories'].get(name, {}).get('bundle'):
+            cfg['categories'][name] = value
+    for key, previous in (('requires', current.get('catalog_requires', {})),
+                          ('keywords', previous_keywords)):
+        imported = cfg.get('catalog_' + key, {})
         for name, values in current.get(key, {}).items():
-            if key == 'requires':
-                # A removed catalog prerequisite must not keep breaking new plans.
-                old = current.get('catalog_requires', {}).get(name, [])
-                values = [v for v in values if v not in old]
-            cfg[key][name] = list(dict.fromkeys(values + cfg[key].get(name, [])))
+            old = set(previous.get(name, []))
+            retained = [v for v in values if v not in old]
+            if not retained:
+                continue
+            # A new catalog may also declare a pre-existing personal entry.
+            if name in imported:
+                imported[name] = [v for v in imported[name] if v not in retained]
+            cfg[key][name] = list(dict.fromkeys(retained + cfg[key].get(name, [])))
     for key, value in current.items():
         if key not in ('categories', 'requires', 'keywords', 'catalog', 'catalog_url',
-                       'catalog_requires', 'catalog_exclude', 'catalog_zip_sha256',
+                       'catalog_requires', 'catalog_keywords', 'catalog_exclude', 'catalog_zip_sha256',
                        'catalog_tree_sha256', 'capabilities'):
             cfg[key] = value
 
@@ -324,16 +354,28 @@ def group_settings(path, excluded=None):
     for key in ('engine', 'model', 'effort', 'instructions', 'antigravity_model'):
         if key in data and not isinstance(data[key], str):
             raise ValueError('잘못된 그룹 설정: ' + key)
-    conditional = data.get('conditional', {})
-    if not isinstance(conditional, dict):
-        raise ValueError('잘못된 그룹 조건')
-    for values in [data.get('allowed_engines', []), data.get('required', []), *conditional.values()]:
+    for values in [data.get('allowed_engines', []), data.get('required', [])]:
         if not isinstance(values, list) or not all(isinstance(v, str) for v in values):
             raise ValueError('잘못된 그룹 목록')
+
+    def allowed(name):
+        if not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9_.-]*', name):
+            raise ValueError('잘못된 그룹 스킬 이름: ' + name)
+        return public(name, excluded)
+
     if 'required' in data:
-        data['required'] = [name for name in data['required'] if public(name, excluded)]
-    if 'conditional' in data:
-        data['conditional'] = {name: words for name, words in conditional.items() if public(name, excluded)}
+        data['required'] = [name for name in data['required'] if allowed(name)]
+    for key in ('conditional', 'optional_triggers'):
+        if key not in data:
+            continue
+        rules = data[key]
+        if not isinstance(rules, dict):
+            raise ValueError('잘못된 그룹 조건: ' + key)
+        for name, words in rules.items():
+            if (not isinstance(words, list) or not words
+                    or not all(isinstance(w, str) and w.strip() for w in words)):
+                raise ValueError(f'잘못된 그룹 조건: {key}.{name}')
+        data[key] = {name: words for name, words in rules.items() if allowed(name)}
     return data
 
 
