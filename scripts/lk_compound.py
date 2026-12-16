@@ -130,5 +130,5 @@ def build(summary, parts, select, conditional):
     if deliveries:
         checks.append('전달 대상별 폴더와 권한 확인')
         next_step += ' 허브가 문서를 검증한 뒤 대상별로 전달한다.'
-    return dict(kind='compound', summary=summary, tasks=tasks,
+    return dict(kind='compound', execution_mode='orchestrated', summary=summary, tasks=tasks,
                 hub=dict(checks=checks, deliveries=deliveries, next_step=next_step))

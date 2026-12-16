@@ -2,12 +2,31 @@
 
 `lk hub --engine codex` 또는 `lk hub`로 허브를 연다. 관리 세션은 허브의 `.claude/skills/hub-sessions/SKILL.md`를 우선 사용하며 없으면 내장 관리 스킬을 사용한다. Claude와 Codex 모두 각 세션의 스킬 자동 목록을 생략하고 허용된 경로를 안내받는다. 다른 세션의 설정과 설치된 파일은 그대로 유지된다.
 
-## 그룹 설정
+## 새 기기에서 스킬 가져오기
 
-기본 그룹은 저장소의 [scripts/groups](../scripts/groups)에 있다. 기본 7개 카테고리는 별도 설치 없이 사용할 수 있다. Skills Hub에서 공용 묶음 전체와 선행 관계를 가져오려면 아래 명령을 허브 폴더에서 한 번 실행한다.
+LaneKeeper와 Git을 설치한 뒤 신뢰하는 공개 GitHub 저장소의 HTTPS URL을 `--catalog`에 넣는다. URL에 인증 정보를 넣지 않는다. 새 기기에서 처음 설정할 때는 다음 두 명령을 실행한다.
 
 ```sh
-lk skills init --catalog ~/projects/skills-hub
+lk skills init --catalog https://github.com/holiday0726/chan-skills.git
+lk skills explain --category document --task "문장 교정"
+```
+
+이미 사용자 설정이 있으면 `init` 대신 `sync`로 카탈로그를 지정한다. 기존 그룹별 JSON 파일은 그대로 둔다.
+
+```sh
+lk skills sync --catalog https://github.com/holiday0726/chan-skills.git
+lk skills explain --category document --task "문장 교정"
+```
+
+`explain` 결과에서 문장 교정에 쓸 `chan-humanizer` 경로를 확인한다. 이후에는 `lk skills sync`로 같은 카탈로그를 갱신한다. 로컬 폴더를 쓰려면 `init`이나 `sync`에 `--catalog /path/to/skills-hub`를 지정한다.
+
+카탈로그에 `external.json`이 있으면 lk가 Git으로 해당 파일에 지정한 외부 스킬 자료를 가져온다. 같은 이름의 스킬을 이미 설치했다면 기존 스킬을 먼저 쓴다. 공유 저장소에는 실행용 CLI가 없다. 작업에 필요한 플러그인과 실행 도구는 별도로 설치한다.
+
+## 그룹 설정
+
+기본 그룹은 저장소의 [scripts/groups](../scripts/groups)에 있다. 기본 7개 카테고리는 카탈로그를 가져오지 않아도 사용할 수 있다.
+
+```sh
 lk skills route --management --engine codex
 lk skills route --category scene-video
 lk skills route --category document
@@ -40,10 +59,30 @@ lk skills explain --category document --engine antigravity --task "문장 교정
 lk skills explain --category document --task "구성도가 있는 PPTX"
 lk skills explain --category scene-video --task "입수음 교체"
 lk skills explain --category scene-video --task "발표용 PPSX도 제작"
-lk skills sync --catalog /path/to/skills-hub
 ```
 
 그룹 JSON의 `required`는 항상 필요하다. `conditional`은 요청에 지정한 단어가 있으면 필수로 추가한다. 묶음을 직접 지정하면 `--task` 또는 요약이 없을 때 첫 배정문으로 이 조건을 확인한다. `matched`는 조건에 맞은 스킬, `missing`은 누락된 후보를 보여 준다. 필수 스킬과 선행 스킬이 없으면 시작하지 않는다. 카탈로그를 동기화하면 가져온 묶음의 구성은 다시 읽고 개별 그룹 JSON은 유지한다.
+
+## 실행 모드와 묶음 원문
+
+`--task`에 민감정보와 실제 경로를 뺀 짧은 요약을 쓰면 lk가 `execution_mode`를 정한다. CLI에서 모드를 직접 지정하는 옵션은 없다.
+
+```sh
+lk skills explain --category development --task "제공한 코드만 보고 오류 원인을 설명해 줘"
+lk skills explain --category document --task "문장 교정"
+lk skills explain --task "로그인 오류를 수정하고 검색 기능 개선 계획을 세워 줘"
+```
+
+| execution_mode | 적용 대상 |
+|---|---|
+| `direct` | 제공한 코드만으로 오류를 진단하는 등 주어진 정보로 답할 수 있는 개발 질문 |
+| `focused` | 문장 교정이나 파일 하나에서 항목별 건수 집계처럼 범위가 좁은 작업 |
+| `standard` | 다른 모드에 해당하지 않는 기본 작업 |
+| `orchestrated` | 하위 작업별로 따로 배정해야 하는 복합 요청 |
+
+`orchestrated`이면 허브가 `explain`의 배정안에서 선행 관계를 확인하고 하위 작업마다 별도 세션을 연다. `explain`이 작업을 자동으로 실행하지는 않는다.
+
+lk는 선택한 `hub-*` 묶음의 원문을 경로와 SHA256 해시와 함께 작업 프롬프트에 넣는다. 원문은 묶음당 4096바이트, 전체 8192바이트까지 포함한다. 한도를 넘는 묶음은 작업 세션이 기존처럼 경로에서 읽는다. `explain`의 `inline_bundles`에는 메타데이터만 표시하며 원문은 출력하지 않는다. 실행 모드와 원문 포함 여부에 관계없이 `chan-humanizer` 등 필수 스킬과 기존 권한은 그대로 유지한다.
 
 ## 복합 요청
 
@@ -62,7 +101,7 @@ lk skills explain --task "어제 말한 WF1 워크플로 오류 수정하고 WF2
 | task-3 | document | 수정 결과 문서 | task-1 |
 | task-4 | document | 개선 계획 문서 | task-2 |
 
-허브는 각 항목의 엔진과 스킬을 확인하고 독립 작업부터 별도 세션으로 연다. 예를 들어 계획은 `lk spawn --name task-T20261215-02-plan --cwd "$REPO" --category development --task "적재 파이프라인 고도화 계획" --read-only`로 연다. 모든 선행 결과를 검증하고 문서별로 인계한다. 문서 검수 후 허브가 `hub.deliveries`에 따라 각각 업로드하고 링크를 확인한다.
+허브는 각 항목의 엔진과 스킬을 확인하고 독립 작업부터 별도 세션으로 연다. 예를 들어 계획은 `lk spawn --name task-T20261215-02-plan --cwd "$REPO" --category development --task "적재 파이프라인 고도화 계획" --read-only --message "적재 코드를 조사하고 수정 없이 개선 계획만 작성해 줘"`로 연다. 모든 선행 결과를 검증하고 문서별로 인계한다. 문서 검수 후 허브가 `hub.deliveries`에 따라 각각 업로드하고 링크를 확인한다.
 
 한국어 개발 작업의 연결 표현과 후속 문서 요청을 규칙으로 구분한다. “각각” 등의 표시가 없으면 통합 문서 한 건으로 본다. 자동 분해된 요약은 단일 `spawn --task`에 사용할 수 없다. 명시적 `--category`는 기존처럼 단일 그룹을 지정하므로 개별 작업에만 사용한다. 분해되지 않은 요청은 기존 분류기를 사용한다.
 

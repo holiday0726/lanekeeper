@@ -43,7 +43,18 @@ lk status "$name"
 
 ## 세션별 스킬 배정
 
-허브에 자연어로 일을 맡기려면 위 터미널에서 `lk hub --engine codex`를 실행합니다. Claude 허브는 `lk hub`로 엽니다. 두 허브 모두 관리 스킬만 안내받습니다. 작업 세션을 열 때는 아래 세 방법 중 하나로 스킬을 고릅니다. `lk skills route`로 세션을 열기 전에 모델과 스킬 경로를 확인할 수 있습니다.
+새 기기에 LaneKeeper와 Git을 설치한 뒤 아래 명령으로 스킬 자료를 가져오고 문장 교정에 쓸 스킬을 확인하세요. 신뢰하는 공개 GitHub 저장소의 URL만 사용하세요.
+
+```sh
+lk skills init --catalog https://github.com/holiday0726/chan-skills.git
+lk skills explain --category document --task "문장 교정"
+```
+
+이미 사용자 설정이 있으면 첫 명령 대신 `lk skills sync --catalog https://github.com/holiday0726/chan-skills.git`을 실행하세요. 이후에는 `lk skills sync`로 갱신합니다. `--catalog`에는 로컬 폴더 경로도 쓸 수 있습니다.
+
+LaneKeeper는 이미 설치한 스킬을 우선합니다. 공유 저장소에는 실행용 CLI가 없습니다. 필요한 플러그인과 실행 도구는 별도로 설치하세요.
+
+허브에 자연어로 일을 맡기려면 위 터미널에서 `lk hub --engine codex`를 실행합니다. Claude 허브는 `lk hub`로 엽니다. 두 허브 모두 관리 스킬만 안내받습니다. 작업 세션을 열 때는 아래 세 방법 중 하나로 스킬을 고릅니다. 세션을 열기 전에 `lk skills explain`으로 실행 모드와 모델, 스킬 경로를 확인하세요.
 
 ```sh
 lk skills explain --category document --engine antigravity
@@ -52,7 +63,9 @@ lk skills route --skill officecli
 lk skills route --task "제안서 문체를 다듬어 줘"
 ```
 
-`--category`와 `--skill`은 임베딩 서버 없이 쓸 수 있습니다. 묶음을 지정하면 `--task`는 필요한 스킬을 고르는 데만 씁니다. 묶음을 생략하면 로컬 임베딩 서버에 분류용 요약과 묶음 설명을 보냅니다. 기본값은 `127.0.0.1:8765`의 `bge-m3-ko`입니다. 분류 결과가 모호하면 묶음을 직접 지정하세요. Codex에 실제로 전달할 요청은 `--message`에 씁니다.
+`--task`에 민감정보를 뺀 짧은 요약을 쓰면 lk가 `execution_mode`를 자동으로 정합니다. 복합 요청은 `lk skills explain`으로 배정안을 확인하고 하위 작업마다 따로 배정하세요. 하위 작업은 자동으로 실행되지 않습니다. Codex에 보낼 실제 배정문은 `--message`에 씁니다.
+
+`--category`나 `--skill`을 지정하면 임베딩 서버 없이 쓸 수 있습니다. 묶음을 생략하고 요청이 하위 작업으로 나뉘지 않으면 로컬 임베딩 서버에 요약과 묶음 설명을 보냅니다. 기본값은 `127.0.0.1:8765`의 `bge-m3-ko`입니다. 분류 결과가 모호하면 묶음을 직접 지정하세요.
 
 | 묶음 | 기본 실행 환경 | 작업에 쓰는 스킬과 지침 |
 |---|---|---|
@@ -61,7 +74,7 @@ lk skills route --task "제안서 문체를 다듬어 줘"
 | [hyperframes](scripts/groups/hyperframes.json) | Claude | HTML 영상을 만듭니다. `scene-video`와 별도 세션에서 실행합니다. |
 | [web-design](scripts/groups/web-design.json) | Claude | Claude Design에서 시안을 만들거나 기존 시안을 불러옵니다. |
 
-스킬은 따로 설치합니다. `scene-video`가 선행 스킬인 묶음과 `officecli` 단독 작업도 Codex로 엽니다. 아래 예시는 설치한 문서 스킬로 README를 검토합니다.
+`scene-video`가 선행 스킬인 묶음과 `officecli` 단독 작업도 Codex로 엽니다. 아래 예시는 설치한 문서 스킬로 README를 검토합니다.
 
 ```sh
 lk spawn --name task-T20261215-02-doc --cwd "$PWD" --category document \
@@ -77,7 +90,7 @@ lk spawn --name task-T20261215-04-prose --cwd "$PWD" --category document \
 
 `lk doctor`로 설치와 인증 상태를 점검하고 `lk list`로 세션을 찾습니다. Codex는 `lk wait "$name" --timeout 300`으로 응답을 기다릴 수 있습니다. 시간 초과 시 작업은 계속됩니다. 프로세스가 사라졌는데 실행 중으로 표시된다면 `lk recover "$name"`으로 상태를 복구합니다. 종료한 작업의 검증 결과와 토큰 사용량은 `lk usage`에서 확인합니다.
 
-기본 묶음 7개는 [설정 파일](scripts/skill-profiles.json)에 있습니다. 묶음을 바꾸려면 `lk skills init`을 한 번 실행하고 `~/.lanekeeper/groups/document.json` 같은 파일에서 `model`, `effort`, `instructions`를 수정하세요. 새 세션부터 적용됩니다. 신뢰하는 Skills Hub 저장소에서 묶음을 가져올 때는 첫 실행에 `lk skills init --catalog /path/to/skills-hub`를 씁니다. 이후 `lk skills sync`로 카탈로그를 갱신해도 사용자 그룹별 JSON은 유지됩니다.
+기본 묶음 7개는 [설정 파일](scripts/skill-profiles.json)에 있습니다. 카탈로그 없이 처음 설정할 때는 `lk skills init`을 실행하세요. `~/.lanekeeper/groups/document.json` 같은 파일에서 `model`, `effort`, `instructions`를 바꾸면 새 세션부터 적용됩니다. `lk skills sync`는 그룹별 JSON 파일을 유지합니다.
 
 스킬 선택은 세션에 전달하는 지침만 바꿉니다. 설치 파일과 다른 세션 설정은 유지됩니다. 쓰기 범위는 [세션 명령](#세션-명령-lk)에서 별도로 정합니다. [그룹 설정과 의존성 처리](docs/session-skills.md)
 
