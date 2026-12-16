@@ -4,7 +4,7 @@ English | [한국어](README.ko.md)
 
 LaneKeeper lets one hub delegate work to Claude Code and Codex. Ask the hub to edit a DOCX proposal and check its tables, for example, and it can start a Codex session with the `document` group. Only that session receives the paths to `chan-humanizer` and `officecli`.
 
-[Start with Codex](#start-with-codex) | [Choose skills](#choose-skills-for-a-session) | [Install the Claude Code plugin](#quick-start) | [Dashboard](#dashboard)
+[Update to 0.11.2](#updating) | [Start with Codex](#start-with-codex) | [Choose skills](#choose-skills-for-a-session) | [Install the Claude Code plugin](#quick-start) | [Dashboard](#dashboard)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/en/architecture-dark.png">
@@ -32,29 +32,44 @@ lk spawn --name "$name" --cwd "$PWD" --engine codex --read-only \
 lk status "$name"
 ```
 
-When `lk status` shows `idle`, read the latest reply and ask another question in the same thread.
+When `lk status` shows `idle`, read the latest answer in `reply`. Ask another question in the same thread.
 
 ```sh
 lk send "$name" "Rewrite the first of those steps in one sentence."
 lk status "$name"
 ```
 
-In direct Codex sessions, `lk send` shortens repeated instructions only if the local log confirms the previous turn completed in the same thread and the settings and skills still match. Otherwise it resends the full instructions. You cannot force this shortcut from the CLI.
+### When to resume or split a session
 
-Wait for `idle` again, then run `lk close "$name"`. Codex keeps the transcript. Choose a fresh name for your next task.
+Use `lk send` to keep investigating the same error or revise a previous answer. Split tasks when you need to verify or resume them independently. If you move from review to editing, start a new session with write access.
+
+For direct Codex sessions, find the name or ID with `lk list` and read that session's report with `lk status NAME`. Save any report you need before sending another request, which clears `reply`. When the review is complete and the session is `idle` again, run `lk close "$name"`. Codex keeps the transcript. Use a new name for any further work.
+
+See [how to resume and verify one task independently, with token counts and response times](docs/session-strategy.ko.md) (in Korean).
 
 ## Choose skills for a session
 
-On a new machine, install LaneKeeper and Git, then import the skill files and check which skills LaneKeeper selects for proofreading. Use only a public GitHub repository you trust.
+LaneKeeper's [default profile](scripts/skill-profiles.json) defines 7 groups. To create user settings without a catalog, run `lk skills init`. You'll need to supply the skill files those groups require.
+
+### Install the optional chan-skills catalog
+
+[chan-skills](https://github.com/holiday0726/chan-skills) brings the total to 16 groups, including the default groups. Install Git and use only an HTTPS URL for a public GitHub repository you trust. Keep credentials out of the URL.
+
+If you already have user settings, register the catalog with this command. It preserves your group JSON files.
+
+```sh
+lk skills sync --catalog https://github.com/holiday0726/chan-skills.git
+```
+
+On a new machine without user settings, create the settings and install the catalog in one step.
 
 ```sh
 lk skills init --catalog https://github.com/holiday0726/chan-skills.git
-lk skills explain --category document --task "문장 교정"
 ```
 
-If you already have user settings, replace the first command with `lk skills sync --catalog https://github.com/holiday0726/chan-skills.git`. Run `lk skills sync` for later updates. You can also pass a local folder to `--catalog`.
+In either case, run `lk skills explain --category document --task "문장 교정"` in the hub folder and check the path to `chan-humanizer` under `skills`. Run `lk skills sync` for later updates. LaneKeeper prefers a locally installed skill with the same name. Install any required plugins and tools separately.
 
-LaneKeeper prefers skills you already have installed. The shared repository contains no CLI. Install any required plugins and tools separately.
+### Preview a selection
 
 To delegate in plain language, run `lk hub --engine codex` in the same terminal. For a Claude hub, use `lk hub`. Both hubs receive only management skills. When starting a worker, select a group, name a skill or describe the task. Use `lk skills explain` to preview the execution mode, model and skill paths before starting a session.
 
@@ -71,7 +86,7 @@ Pass a short summary without sensitive details to `--task`. LaneKeeper selects t
 
 | Group | Default engine | What the worker does |
 |---|---|---|
-| [document](scripts/groups/document.json) | Codex by default, Antigravity for Korean prose | Edit prose with `chan-humanizer` and check Office files with `officecli`. |
+| [document](scripts/groups/document.json) | Codex by default, Antigravity optional for Korean prose | Edit prose with `chan-humanizer` and check Office files with `officecli`. |
 | [scene-video](scripts/groups/scene-video.json) | Codex only | Render scenes with `scene-video` and use `officecli` for PPTX and PPSX exports. |
 | [hyperframes](scripts/groups/hyperframes.json) | Claude | Render HTML video in a separate session from `scene-video`. |
 | [web-design](scripts/groups/web-design.json) | Claude | Use Claude Design or an existing Claude Design export. |
@@ -90,13 +105,9 @@ lk spawn --name task-T20261215-04-prose --cwd "$PWD" --category document \
   --engine antigravity --message "README.ko.md의 첫 문단을 다듬어 답변으로 보여 줘."
 ```
 
-Use `lk doctor` to check prerequisites and `lk list` to find sessions. For Codex, `lk wait "$name" --timeout 300` leaves the job running on timeout. If the process has exited but the job still appears active, run `lk recover "$name"`. Use `lk usage` for verification results and token counts from closed sessions.
+Group settings and catalog updates apply to new assignments. If a file assigned to an open Codex session disappears, `lk send` refuses to resume even if the skill was optional. Notify the hub, restore any required files, check the paths with `lk skills explain` and start a new session.
 
-The [default profile](scripts/skill-profiles.json) lists seven groups. To start without a catalog, run `lk skills init`. Edit `model`, `effort` or `instructions` in a file such as `~/.lanekeeper/groups/document.json`. Changes apply to new sessions. `lk skills sync` preserves your group JSON files.
-
-LaneKeeper puts common instructions first in a fixed order, followed by details for the selected skills. The `lk` CLI cannot force a prompt cache hit.
-
-Skill selection leaves installed files and other sessions alone. Set write permissions separately with [session commands](#session-commands-lk). [Configuration and dependencies in Korean](docs/session-skills.md)
+See [group settings and changes to assigned skills](docs/session-skills.md#카탈로그를-바꾼-뒤) (in Korean). Set [write permissions](#write-scope) separately.
 
 ## What is in it
 
@@ -181,15 +192,24 @@ To get a new version, see [Updating](#updating).
 
 ## Updating
 
-Call the update skill in the hub session.
+If you run `bin/lk` directly from a clone for Codex, run `git pull` in that clone. For the Claude Code plugin, run both commands below in a terminal. If you registered a local clone as your marketplace, run `git pull` in that clone first.
+
+```sh
+claude plugin marketplace update lanekeeper
+claude plugin update lanekeeper@lanekeeper
+```
+
+Run `/reload-plugins` in your open Claude Code session or restart Claude Code. Update the [optional skill catalog](#choose-skills-for-a-session) separately.
+
+### Apply template changes to the hub folder
+
+Call the update skill in the hub session. Version 0.6.0 lacks this skill, so update the plugin first using the commands above.
 
 ```
 /lanekeeper:update
 ```
 
-The skill goes through these steps.
-
-1. It gets the new version (the two commands below) and tells you the old and new version numbers. For a manual install it asks before running `git pull` in that folder.
+1. The skill checks for plugin updates and reports the old and new versions. For a local clone, it asks before running `git pull`.
 2. It compares the hub folder with the new templates, shows what would change, and sums up the CHANGELOG since your version. This step changes nothing.
 3. If you say yes, it backs up to `<hub folder>/.lanekeeper/backup-<time>/` and then makes the changes.
    - Rule documents (`CLAUDE.md`, `COORDINATION.md`) and settings (`.claude/settings.json`, `supervisor.settings.json`): your lines stay and only what changed in the templates goes in. Where you and the template changed the same place, the file is left alone and the skill suggests what to add. For settings JSON it adds only new top level keys and only shows nested changes such as new permission lines.
@@ -200,16 +220,9 @@ The skill goes through these steps.
 It compares against the template copies that `/lanekeeper:setup` or the last update left in `<hub folder>/.lanekeeper/base/`.
 A hub folder made with 0.6.0 or earlier has no such copies, so the first update shows the full difference between your files and the new templates and you pick what to take. After that only template changes show up.
 
-0.6.0 does not have this skill. The first time, get the new version in a terminal, type `/reload-plugins` in the session, and then call it.
-For a marketplace added from GitHub, like this one, Claude Code's automatic update setting is off by default.
+### Automatic updates and the dashboard
 
-```sh
-claude plugin marketplace update lanekeeper
-claude plugin update lanekeeper@lanekeeper
-```
-
-The new version loads when you start Claude Code again, or after `/reload-plugins` in a session that is already open.
-To let Claude Code do this in the background, open `/plugin` in a session, go to **Marketplaces**, select `lanekeeper` and choose **Enable auto-update**. It then checks within ten minutes after your first message in a session and, when it gets one, shows a line saying the plugin was updated and that `/reload-plugins` applies it.
+Claude Code disables automatic updates by default for GitHub marketplaces. To enable them, open `/plugin`, go to **Marketplaces**, select `lanekeeper` and choose **Enable auto-update**. Claude Code checks within ten minutes of your first message in a session. When you see an update notification, run `/reload-plugins`.
 
 A dashboard that is already running keeps showing the old version, because the hook only starts a server when none is running. Stop it with the pid on the first line of its log (see [Dashboard](#dashboard)), then open the hub session again. From 0.5.0 the session start message says so when the running server is from another version. That message points to the Korean heading of this section, "업데이트".
 
@@ -218,8 +231,6 @@ The two commands above and automatic updates replace only the plugin's own copy 
 - The hub folder: the rule documents and data files that `/lanekeeper:setup` copied, `.claude/settings.json` and `supervisor.settings.json`. Template changes in a new version go in only when you say yes in `/lanekeeper:update`.
 - Your user settings (`~/.claude/settings.json`) and the plugin settings (`python`, `hub_dir` and the rest), which are stored under the plugin name.
 - The dashboard logs in `~/.claude/plugins/data/lanekeeper-lanekeeper/`.
-
-If you installed from a cloned folder ([Manual install](#manual-install)), run `git pull` in that folder and then the two commands above. `/lanekeeper:update` asks before it runs `git pull`.
 
 ## Moving from the old name
 
@@ -400,6 +411,8 @@ The plugin adds `bin/lk` to the Bash tool’s `PATH`. To find the hub, `lk` chec
 | `lk close NAME` | Check Git state and append the result to `.lanekeeper/closed.jsonl`. Missing verification for the current commit produces a warning. |
 
 `lk verify` prints a summary, excerpts from failed checks and the path to the raw logs. Open the logs to inspect the same run. To see full output after each command finishes, run `lk verify T-20261215-03 --verbose`.
+
+Use `lk doctor` to check prerequisites and authentication. For direct Codex sessions, `lk wait NAME --timeout 300` waits up to 300 seconds and leaves the job running on timeout. If the process has exited but the status is still `running`, run `lk recover NAME` to mark it as `error` and inspect any remaining changes. Use `lk usage` for token counts and verification results from closed sessions.
 
 `LANEKEEPER_MAX_TASKS` defaults to 8. Direct Codex launches count only direct sessions in the same hub. To use Paseo explicitly, select `--engine paseo-codex` or `--engine antigravity`. [Claude and Paseo command reference](docs/session-commands.en.md)
 

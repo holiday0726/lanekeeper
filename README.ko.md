@@ -4,7 +4,7 @@
 
 LaneKeeper는 한 허브에서 Claude Code와 Codex에 일을 나눠 맡기는 도구입니다. 예를 들어 허브에 “제안서 DOCX의 문장을 다듬고 표도 확인해 줘”라고 요청하면, 허브가 `document` 묶음으로 Codex를 엽니다. 이때 문서 작업에 필요한 `chan-humanizer`와 `officecli`는 작업 세션에만 안내합니다.
 
-[Codex로 시작하기](#codex로-시작하기) | [스킬 고르기](#세션별-스킬-배정) | [Claude Code 플러그인 설치](#빠른-시작) | [대시보드](#대시보드)
+[0.11.2 업데이트](#업데이트) | [Codex로 시작하기](#codex로-시작하기) | [스킬 고르기](#세션별-스킬-배정) | [Claude Code 플러그인 설치](#빠른-시작) | [대시보드](#대시보드)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/ko/architecture-dark.png">
@@ -32,31 +32,44 @@ lk spawn --name "$name" --cwd "$PWD" --engine codex --read-only \
 lk status "$name"
 ```
 
-`lk status`에 `idle`이 표시되면 최근 답변을 읽고 같은 대화에 질문을 이어갑니다.
+`lk status`에서 `status`가 `idle`이면 `reply`에 최근 답변이 나옵니다. 같은 검토를 이어가려면 다음과 같이 질문합니다.
 
 ```sh
 lk send "$name" "그중 첫 번째 단계를 한 문장으로 다시 써 줘."
 lk status "$name"
 ```
 
-Codex를 직접 실행하면 `lk send`는 로컬 기록에서 같은 스레드의 직전 요청이 끝났는지 확인합니다. 이 기록이 있고 세션 설정과 스킬이 그대로일 때만 반복 지침을 줄입니다. 그 외에는 지침을 모두 다시 보냅니다. CLI에서 지침을 강제로 줄일 수는 없습니다.
+### 세션을 이어 쓸 때와 나눌 때
 
-같은 검토를 계속하려면 세션을 열어 두세요. [한 세션을 이어 쓸 때와 작업을 나눌 때](docs/session-strategy.ko.md)에서는 두 작업을 병렬로 진행하다가 한쪽만 다시 검증하는 예를 소개합니다.
+같은 오류를 추적하거나 앞선 답변을 고칠 때는 `lk send`로 이어갑니다. 결과를 따로 검증하거나 한쪽만 재개할 일이 있으면 세션을 나누세요. 읽기 전용 검토에서 파일 수정으로 넘어갈 때도 쓰기 권한이 있는 새 세션을 엽니다.
 
-검토를 마치고 다시 `idle`이 되면 `lk close "$name"`으로 닫습니다. Codex 대화 기록은 남습니다. 다음 작업에는 새 이름을 쓰세요.
+Codex를 직접 실행했다면 `lk list`에서 이름이나 ID를 찾고 `lk status NAME`으로 해당 세션의 보고를 읽습니다. 다음 요청을 보내면 `reply`가 비워지므로 보관할 보고는 먼저 저장하세요. 검토를 마치고 다시 `idle`이 되면 `lk close "$name"`으로 닫습니다. Codex 대화 기록은 남지만 닫은 세션의 후속 작업에는 새 이름을 씁니다.
+
+[한쪽만 재개하고 검증하는 예와 실측 결과](docs/session-strategy.ko.md)에서 세션을 나눴을 때의 입력 토큰 수와 응답 시간을 비교할 수 있습니다.
 
 ## 세션별 스킬 배정
 
-새 기기에 LaneKeeper와 Git을 설치한 뒤 아래 명령으로 스킬 자료를 가져오고 문장 교정에 쓸 스킬을 확인하세요. 신뢰하는 공개 GitHub 저장소의 URL만 사용하세요.
+LaneKeeper의 [기본 설정](scripts/skill-profiles.json)에는 그룹 7개가 있습니다. 별도 카탈로그 없이 사용자 설정을 만들려면 `lk skills init`을 실행하세요. 그룹에 필요한 스킬 파일은 따로 준비해야 합니다.
+
+### 선택 사항인 chan-skills 카탈로그 설치
+
+[chan-skills](https://github.com/holiday0726/chan-skills)를 쓰면 기본 그룹을 포함해 총 16개 그룹을 쓸 수 있습니다. Git을 설치하고 신뢰하는 공개 GitHub 저장소의 HTTPS 주소만 사용하세요. 주소에 인증 정보를 넣지 마세요.
+
+기존 사용자 설정이 있으면 아래 명령으로 카탈로그를 등록합니다. 그룹별 JSON 파일은 유지됩니다.
+
+```sh
+lk skills sync --catalog https://github.com/holiday0726/chan-skills.git
+```
+
+새 환경에서 처음부터 카탈로그를 쓰려면 다음 명령 하나로 설정과 설치를 마칩니다.
 
 ```sh
 lk skills init --catalog https://github.com/holiday0726/chan-skills.git
-lk skills explain --category document --task "문장 교정"
 ```
 
-이미 사용자 설정이 있으면 첫 명령 대신 `lk skills sync --catalog https://github.com/holiday0726/chan-skills.git`을 실행하세요. 이후에는 `lk skills sync`로 갱신합니다. `--catalog`에는 로컬 폴더 경로도 쓸 수 있습니다.
+두 경우 모두 허브 폴더에서 `lk skills explain --category document --task "문장 교정"`을 실행해 `skills`에 표시된 `chan-humanizer` 경로를 확인하세요. 이후에는 `lk skills sync`로 같은 카탈로그를 갱신합니다. 같은 이름의 스킬을 이미 설치했다면 그 파일을 먼저 씁니다. 필요한 플러그인과 실행 도구는 별도로 설치하세요.
 
-LaneKeeper는 이미 설치한 스킬을 우선합니다. 공유 저장소에는 실행용 CLI가 없습니다. 필요한 플러그인과 실행 도구는 별도로 설치하세요.
+### 작업에 맞는 스킬 고르기
 
 허브에 자연어로 일을 맡기려면 위 터미널에서 `lk hub --engine codex`를 실행합니다. Claude 허브는 `lk hub`로 엽니다. 두 허브 모두 관리 스킬만 안내받습니다. 작업 세션을 열 때는 아래 세 방법 중 하나로 스킬을 고릅니다. 세션을 열기 전에 `lk skills explain`으로 실행 모드와 모델, 스킬 경로를 확인하세요.
 
@@ -92,13 +105,9 @@ lk spawn --name task-T20261215-04-prose --cwd "$PWD" --category document \
   --engine antigravity --message "README.ko.md의 첫 문단을 다듬어 답변으로 보여 줘."
 ```
 
-`lk doctor`로 설치와 인증 상태를 점검하고 `lk list`로 세션을 찾습니다. Codex는 `lk wait "$name" --timeout 300`으로 응답을 기다릴 수 있습니다. 시간 초과 시 작업은 계속됩니다. 프로세스가 사라졌는데 실행 중으로 표시된다면 `lk recover "$name"`으로 상태를 복구합니다. 종료한 작업의 검증 결과와 토큰 사용량은 `lk usage`에서 확인합니다.
+그룹 설정과 카탈로그 갱신은 새 배정부터 적용됩니다. 열린 Codex 세션에서 배정한 스킬 파일이 사라지면 선택 스킬이라도 `lk send`가 재개를 거부합니다. 누락을 허브에 알리고 필수 파일을 복구한 뒤 `lk skills explain`으로 경로를 확인하고 새 세션에 배정하세요.
 
-기본 묶음 7개는 [설정 파일](scripts/skill-profiles.json)에 있습니다. 카탈로그 없이 처음 설정할 때는 `lk skills init`을 실행하세요. `~/.lanekeeper/groups/document.json` 같은 파일에서 `model`, `effort`, `instructions`를 바꾸면 새 세션부터 적용됩니다. `lk skills sync`는 그룹별 JSON 파일을 유지합니다.
-
-LaneKeeper는 공통 지침을 항상 같은 순서로 먼저 쓰고 선택한 스킬 정보를 덧붙입니다. `lk` CLI로 프롬프트 캐시 적중을 보장할 수는 없습니다.
-
-스킬을 선택해도 설치 파일과 다른 세션 설정은 그대로입니다. 쓰기 범위는 [세션 명령](#세션-명령-lk)에서 별도로 정합니다. [그룹 설정과 의존성 처리](docs/session-skills.md)
+[그룹 설정과 스킬 변경 절차](docs/session-skills.md#카탈로그를-바꾼-뒤)에서 기존 세션이 참조하는 파일을 확인하세요. 쓰기 권한은 [쓰기 범위](#쓰기-범위)에서 별도로 정합니다.
 
 ## 무엇이 들어 있나
 
@@ -181,15 +190,24 @@ claude
 
 ## 업데이트
 
-허브 세션에서 업데이트 스킬을 부릅니다.
+Codex용 `bin/lk`를 복제한 저장소에서 직접 쓴다면 그 폴더에서 `git pull`을 실행하세요. Claude Code 플러그인을 쓴다면 터미널에서 아래 두 명령을 차례로 실행합니다. 로컬 복제본을 마켓플레이스로 등록했다면 먼저 그 폴더에서 `git pull`을 실행하세요.
+
+```sh
+claude plugin marketplace update lanekeeper
+claude plugin update lanekeeper@lanekeeper
+```
+
+열어 둔 Claude Code 세션에서 `/reload-plugins`를 입력하거나 Claude Code를 다시 시작합니다. 선택 카탈로그는 [스킬 배정](#세션별-스킬-배정) 절차에 따라 따로 갱신하세요.
+
+### 허브 폴더에 새 템플릿 반영하기
+
+허브 세션에서 다음 스킬을 호출합니다. 0.6.0에는 이 스킬이 없으므로 먼저 위 명령으로 플러그인을 업데이트하세요.
 
 ```
 /lanekeeper:update
 ```
 
-스킬은 이 순서로 진행합니다.
-
-1. 새 판을 받고 전 판과 새 판을 알려 줍니다(아래 두 명령). 손으로 설치했으면 그 폴더에서 `git pull` 할지 묻습니다.
+1. 스킬이 플러그인 업데이트를 확인하고 이전 버전과 새 버전을 알려 줍니다. 로컬 복제본에서는 `git pull`을 실행할지 먼저 묻습니다.
 2. 허브 폴더를 새 판의 틀과 비교해 미리 보여 주고, CHANGELOG 에서 그사이 바뀐 것을 요약합니다. 이 단계는 아무것도 바꾸지 않습니다.
 3. 반영하겠다고 답하면 `<허브 폴더>/.lanekeeper/backup-<시각>/` 에 백업한 뒤 바꿉니다.
    - 규칙 문서(`CLAUDE.md`, `COORDINATION.md`)와 설정(`.claude/settings.json`, `supervisor.settings.json`): 사용자가 고친 줄은 두고 틀이 바뀐 곳만 넣습니다. 같은 곳을 둘 다 고쳤으면 손대지 않고 무엇을 넣을지 제안합니다. 설정 JSON 은 새로 생긴 최상위 키만 더하고 권한 줄 같은 안쪽 값은 보여 주기만 합니다.
@@ -200,16 +218,9 @@ claude
 비교 기준은 `/lanekeeper:setup` 이나 지난 업데이트가 `<허브 폴더>/.lanekeeper/base/` 에 남긴 틀 사본입니다.
 0.6.0 까지 만든 허브에는 이 사본이 없어서 첫 업데이트는 허브 파일과 새 틀의 차이를 통째로 보여 주고, 무엇을 넣을지 사용자가 고릅니다. 그다음부터는 틀이 바뀐 곳만 보입니다.
 
-0.6.0 에는 이 스킬이 없습니다. 처음 한 번은 터미널에서 새 판을 받고, 세션에서 `/reload-plugins` 를 입력한 뒤 부릅니다.
-이 마켓플레이스처럼 GitHub 에서 추가한 마켓플레이스는 Claude Code 의 백그라운드 자동 업데이트가 기본으로 꺼져 있습니다.
+### 자동 업데이트와 대시보드
 
-```sh
-claude plugin marketplace update lanekeeper
-claude plugin update lanekeeper@lanekeeper
-```
-
-새 판은 Claude Code 를 다시 열 때 올라옵니다. 이미 열려 있는 세션에서는 `/reload-plugins` 를 입력합니다.
-백그라운드에서 받게 하려면 세션에서 `/plugin` 을 열고 **Marketplaces** 에서 `lanekeeper` 를 골라 **Enable auto-update** 를 누릅니다. 그러면 세션에서 첫 메시지를 보낸 뒤 10분 안에 확인하고, 새 판을 받으면 플러그인이 바뀌었으니 `/reload-plugins` 로 적용하라는 줄을 보여 줍니다.
+GitHub 마켓플레이스의 자동 업데이트는 기본으로 꺼져 있습니다. 켜려면 `/plugin`의 **Marketplaces**에서 `lanekeeper`를 선택하고 **Enable auto-update**를 누르세요. 세션에서 첫 메시지를 보낸 뒤 10분 안에 새 버전을 확인합니다. 업데이트 알림이 뜨면 `/reload-plugins`로 적용하세요.
 
 이미 떠 있는 대시보드는 옛 판 화면을 계속 보여 줍니다. 훅은 서버가 없을 때만 띄우기 때문입니다. 로그 첫 줄의 pid 로 서버를 끄고([대시보드](#대시보드) 참고) 허브 세션을 다시 엽니다. 0.5.0 부터는 떠 있는 서버가 다른 판이면 세션 시작 메시지가 그렇게 알려 줍니다.
 
@@ -218,8 +229,6 @@ claude plugin update lanekeeper@lanekeeper
 - 허브 폴더: `/lanekeeper:setup` 이 복사한 규칙 문서와 데이터 파일, `.claude/settings.json`, `supervisor.settings.json`. 새 판의 틀 변경은 `/lanekeeper:update` 에서 반영하겠다고 답할 때만 들어갑니다.
 - 사용자 설정(`~/.claude/settings.json`)과 플러그인 이름 아래 저장된 플러그인 설정값(`python`, `hub_dir` 등).
 - `~/.claude/plugins/data/lanekeeper-lanekeeper/` 의 대시보드 로그.
-
-받은 폴더로 설치했다면([손으로 설치하기](#손으로-설치하기)) 그 폴더에서 `git pull` 한 뒤 위 두 명령을 돌립니다. `/lanekeeper:update` 는 `git pull` 할지 먼저 묻습니다.
 
 ## 옛 이름에서 옮기기
 
@@ -398,6 +407,8 @@ lanekeeper 가 거는 훅은 3개까지입니다. 지금은 SessionStart 하나,
 | `lk close NAME` | Git 상태를 확인하고 `.lanekeeper/closed.jsonl`에 결과를 남깁니다. 현재 커밋의 검증이 빠졌으면 경고합니다. |
 
 `lk verify`는 결과 요약과 실패한 명령의 출력 일부, 원본 로그 경로를 표시합니다. 검증을 다시 돌리지 않고 전체 출력을 보려면 원본 로그를 여세요. `lk verify T-20261215-03 --verbose`로 실행하면 각 명령이 끝날 때마다 전체 출력이 나옵니다.
+
+`lk doctor`로 설치와 인증 상태를 점검합니다. 직접 실행한 Codex에서 `lk wait NAME --timeout 300`은 응답을 최대 300초 기다립니다. 시간이 지나도 작업은 계속됩니다. 프로세스가 사라졌는데 `running`으로 남으면 `lk recover NAME`으로 상태를 `error`로 바꾼 뒤 남은 변경을 확인하세요. `lk usage`는 닫은 세션의 토큰 사용량과 검증 여부를 보여 줍니다.
 
 동시 작업 상한은 `LANEKEEPER_MAX_TASKS`로 정합니다. 기본값은 8입니다. Codex 직접 실행 시 같은 허브의 직접 실행 세션만 셉니다. Paseo가 필요한 경우에만 `--engine paseo-codex` 또는 `--engine antigravity`를 지정합니다. [Claude와 Paseo 명령 상세](docs/session-commands.ko.md)
 
