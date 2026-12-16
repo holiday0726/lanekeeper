@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.11.2 (2026-12-16)
 
 - Put common worker instructions first in a fixed order. In direct Codex sessions, shorten repeated instructions only after verifying the previous turn in the same thread and checking that settings and skills still match.
 - Show a summary, failure excerpts and raw log paths with `lk verify`. Use `--verbose` for full output after each command finishes.
@@ -8,6 +8,9 @@
 - Import skill files from a trusted public GitHub repository or a local folder with `lk skills init --catalog`. Use `lk skills sync --catalog` with existing settings and `lk skills sync` for later updates. Locally installed skills take precedence.
 - Select `execution_mode` automatically from the `--task` summary. Preview compound requests with `lk skills explain` and assign each task separately.
 - Include selected `hub-*` bundles in worker prompts with their paths and SHA256 hashes, up to 4096 bytes per bundle and 8192 bytes total. `lk skills explain` shows only metadata in `inline_bundles`.
+- Set `optional_triggers` in group settings to select optional skills. `lk skills sync` removes stale catalog keywords and dependencies while preserving user settings.
+- Block resume before calling the model if an assigned skill file is missing. Count cumulative Codex usage only once across resumes.
+- Account for particles, negation and task type when selecting skills for Korean requests.
 
 ## 0.11.1 (2026-12-16)
 
