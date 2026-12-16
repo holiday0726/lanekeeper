@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.11.1 (2026-12-16)
+
+- Split compound Korean development requests into separate tasks and mark analysis and planning tasks as read-only.
+- Track which verified results each follow-up document needs. Skip hub delivery when users prohibit sharing or say they will deliver the documents themselves.
+
 ## 0.11.0 (2026-12-15)
 
 - Start a management session with `lk hub` or `lk hub --engine codex`. Preview worker skills with `lk skills route` and select them with `--category`, `--skill` or `--task`.
