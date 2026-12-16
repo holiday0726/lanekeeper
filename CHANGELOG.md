@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Import skill files from a trusted public GitHub repository or a local folder with `lk skills init --catalog`. Use `lk skills sync --catalog` with existing settings and `lk skills sync` for later updates. Locally installed skills take precedence.
+- Select `execution_mode` automatically from the `--task` summary. Preview compound requests with `lk skills explain` and assign each task separately.
+- Include selected `hub-*` bundles in worker prompts with their paths and SHA256 hashes, up to 4096 bytes per bundle and 8192 bytes total. `lk skills explain` shows only metadata in `inline_bundles`.
+
 ## 0.11.1 (2026-12-16)
 
 - Split compound Korean development requests into separate tasks and mark analysis and planning tasks as read-only.

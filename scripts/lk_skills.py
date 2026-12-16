@@ -9,6 +9,8 @@ import subprocess
 import shutil
 import lk_codex
 import lk_compound
+import lk_execution
+import lk_inline
 from types import SimpleNamespace
 
 NAME = re.compile(r'[a-zA-Z0-9][a-zA-Z0-9_.-]*')
@@ -27,7 +29,7 @@ def parser(sub, spawn):
     actions = skills.add_subparsers(dest='action', required=True)
     for action in ('init', 'sync'):
         init = actions.add_parser(action)
-        init.add_argument('--catalog', type=Path, help='신뢰하는 Skills Hub 저장소')
+        init.add_argument('--catalog', help='신뢰하는 로컬 카탈로그 경로 또는 GitHub HTTPS 저장소 URL')
     route = actions.add_parser('route', aliases=['explain'])
     route.add_argument('--hub', default='')
     route.add_argument('--category')
@@ -49,73 +51,61 @@ def load(file):
 
 
 def init(catalog, sync=False):
+    import lk_catalog
     path = location()
+    if not sync and path.exists():
+        raise FileExistsError(str(path))
     current = load(path) if sync and path.exists() else {}
-    if not catalog and current.get('catalog'):
-        catalog = Path(current['catalog'])
+    if catalog is None:
+        catalog = current.get('catalog_url') or current.get('catalog')
     cfg = load(Path(__file__).with_name('skill-profiles.json'))
-    if catalog:
-        catalog = catalog.resolve(strict=True)
-        cfg['catalog'] = str(catalog)
-        routes = load(catalog / 'routes.json')
-        for file in sorted((catalog / 'bundles').glob('hub-*/SKILL.md')):
-            key = file.parent.name[4:]
-            if key == 'nipa' or not NAME.fullmatch(key):
-                continue
-            text = file.read_text(encoding='utf-8')
-            title = re.search(r'^# (.+)$', text, re.M)
-            rows = re.findall(r'^기본 후보 — (.+)$', text, re.M)
-            optional = re.findall(r'^선택 후보 — (.+)$', text, re.M)
-            members = [s for s in ' '.join(rows).split() if NAME.fullmatch(s)]
-            item = cfg['categories'].setdefault(key, {'description': title[1] if title else key})
-            item['description'] += ' ' + ' '.join(routes.get('@' + key, []))
-            cfg['keywords'].setdefault(key, []).extend(routes.get('@' + key, []))
-            item['skills'] = members
-            item['optional'] = [n for row in optional for n in row.split() if NAME.fullmatch(n)]
-            item['bundle'] = str(file)
-        for name, row in load(catalog / 'dependencies.json').items():
-            if row.get('requires'):
-                cfg['requires'][name] = row['requires']
-    path = location()
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    if sync:
-        # Preserve custom categories and settings. Replace only imported bundles.
-        for key in ('categories', 'requires', 'keywords'):
-            for name, value in current.get(key, {}).items():
-                if key == 'categories' and name in cfg[key] and cfg[key][name].get('bundle'):
-                    continue
-                if key == 'keywords':
-                    value = list(dict.fromkeys(value + cfg[key].get(name, [])))
-                if key == 'requires':
-                    value = list(dict.fromkeys(value + cfg[key].get(name, [])))
-                cfg[key][name] = value
-        for key in ('embedding', 'management', 'deny'):
-            if key in current:
-                cfg[key] = current[key]
-        lk_codex.save(path, cfg)
-    else:
-        with path.open('x', encoding='utf-8') as fp:
-            json.dump(cfg, fp, ensure_ascii=False, indent=2)
-    groups = path.parent / 'groups'
-    groups.mkdir(exist_ok=True)
-    for name in cfg['categories']:
-        dest = groups / (name + '.json')
-        if not dest.exists():
-            settings = group_defaults(name)
-            with dest.open('x', encoding='utf-8') as fp:
-                json.dump(settings, fp, ensure_ascii=False, indent=2)
+    with lk_catalog.prepare(catalog, path.parent, cfg, current) as root:
+        if root:
+            lk_catalog.import_bundles(root, cfg, NAME.fullmatch)
+        if sync:
+            lk_catalog.preserve(cfg, current)
+        groups = path.parent / 'groups'
+        if groups.is_symlink():
+            raise ValueError('그룹 디렉터리 링크 금지')
+        groups.mkdir(exist_ok=True)
+        missing = {}
+        for name in cfg['categories']:
+            settings = group_defaults(name, cfg)
+            dest = groups / (name + '.json')
+            if not dest.exists():
+                # Keep catalog defaults live. Only user overrides belong in this file.
+                missing[dest] = {} if root and (root / 'groups' / dest.name).is_file() else settings
+        if root:
+            installed = lk_catalog.install(root, path.parent / 'capabilities', cfg.get('catalog_exclude'))
+            if installed:
+                cfg['capabilities'] = str(installed)
+        lk_catalog.publish(path, cfg, missing, sync)
     print(path)
 
 
-def group_defaults(name):
+def group_defaults(name, profile=None):
+    import lk_catalog
     if not NAME.fullmatch(name):
         raise ValueError('잘못된 묶음 이름')
+    path = location()
+    if profile is None:
+        profile = load(path) if path.exists() else {}
+    catalog = profile.get('catalog')
     cfg = {'engine': 'claude', 'model': '', 'effort': 'high', 'instructions': ''}
-    for root in (Path(__file__).parent, location().parent):
-        path = root / 'groups' / (name + '.json')
-        if path.is_file():
-            cfg.update(load(path))
-    return cfg
+    relative = Path('groups') / (name + '.json')
+    default = Path(__file__).parent / relative
+    if default.is_file():
+        cfg.update(load(default))
+    excluded = profile.get('catalog_exclude')
+    if catalog and lk_catalog.public(name, excluded):
+        file = Path(catalog) / relative
+        if file.is_file():
+            cfg.update(lk_catalog.group_settings(file, excluded))
+    user = path.parent / relative
+    if user.is_file():
+        cfg.update(load(user))
+    return lk_catalog.expand(cfg, catalog) if catalog else cfg
 
 
 def defaults(a, category, members):
@@ -219,6 +209,19 @@ def skill_files(cfg, hub, management):
                     for doc in sorted((Path(row['installPath']) / 'skills').glob('*/SKILL.md')):
                         if doc.is_file() and NAME.fullmatch(doc.parent.name):
                             files.setdefault(doc.parent.name, doc.resolve())
+    if not management and cfg.get('catalog'):
+        import lk_catalog
+        catalog = Path(cfg['catalog'])
+        excluded = cfg.get('catalog_exclude')
+        fallback = [catalog / 'preferences', catalog / 'capabilities']
+        if cfg.get('capabilities'):
+            fallback.append(Path(cfg['capabilities']))
+        for root in fallback:
+            for doc in sorted(root.glob('*/SKILL.md')):
+                name = doc.parent.name
+                if (NAME.fullmatch(name) and lk_catalog.public(name, excluded) and doc.is_file()
+                        and not (root.is_symlink() or doc.parent.is_symlink() or doc.is_symlink())):
+                    files.setdefault(name, doc.resolve())
     return files
 
 
@@ -265,6 +268,7 @@ def plan(a, hub, management=False, *, preview=False):
 def _profile(a, cfg, files, management):
     summary = getattr(a, 'task', None)
     required, weights = set(), {}
+    preference = None
     selection = 'management'
     if management and any(getattr(a, k, None) for k in ('skill', 'category', 'task')):
         raise ValueError('관리 세션에 작업 스킬을 지정할 수 없다')
@@ -287,27 +291,46 @@ def _profile(a, cfg, files, management):
             raise ValueError('--category, --skill 또는 --task 필요. 카테고리: ' + ', '.join(cfg['categories']))
         item = cfg['categories'][category]
         selection = 'category' if a.category else 'task'
+        bundle = 'hub-' + category
+        if item.get('bundle'):
+            path = files[bundle] = Path(item['bundle'])
+            # Only a registered preferences bundle can stand on its own.
+            if (cfg.get('catalog') and path == Path(cfg['catalog']) / 'preferences' / bundle / 'SKILL.md'
+                    and path.is_file() and path.resolve() == path):
+                preference = bundle
         policy = group_defaults(category)
         required.update(policy.get('required', []))
         conditional = policy.get('conditional', {})
-        names = [n for n in item['skills'] if n not in conditional]
+        hint = (summary or getattr(a, 'message', None) or '').casefold()
+        names = [n for n in item['skills'] if n != '없음' and n not in conditional]
+        optional = [n for n in item.get('optional', []) if n != '없음' and n not in conditional]
+        no_defaults = not names
+        if preference and category == 'development' and len(names) > 5:
+            # Select the requested stages before resolving their prerequisites.
+            stages = {
+                'brainstorming': r'기획|아이디어|브레인스토밍',
+                'writing-plans': r'계획|설계|planning',
+                'using-git-worktrees': r'격리|워크트리|worktree',
+                'executing-plans': r'계획\s*(?:을\s*)?실행|구현',
+                'test-driven-development': r'테스트|\btdd\b|버그\s*수정',
+                'finishing-a-development-branch': r'브랜치\s*(?:정리|마무리)|병합|merge',
+            }
+            names = [n for n in names if n not in stages or n.casefold() in hint or re.search(stages[n], hint)]
         names.extend(sorted(required - set(names)))
-        hint = summary or getattr(a, 'message', None) or ''
         for n, words in conditional.items():
-            hits = [w for w in words if w.casefold() in hint.casefold()]
+            hits = [w for w in words if w.casefold() in hint]
             if hits:
                 names.append(n)
                 required.add(n)
                 weights[n] = 2. + max(map(len, hits))
-        for n in item.get('optional', []):
-            if n not in names and n not in conditional and n.casefold() in hint.casefold():
+        for n in optional:
+            if n not in names and n.casefold() in hint:
                 names.append(n)
                 weights[n] = 3.
-        if not names:
+        if preference and no_defaults and not weights:
+            names.extend(n for n in optional if n not in names)
+        if not names and not preference:
             raise ValueError('작업 스킬이 없는 묶음: ' + category)
-        bundle = 'hub-' + category
-        if item.get('bundle'):
-            files[bundle] = Path(item['bundle'])
         if bundle in files:
             names.insert(0, bundle)
     if not management and set(names).intersection(cfg['management']):
@@ -340,7 +363,7 @@ def _profile(a, cfg, files, management):
     if not management and any(k in chosen for k in ('scene-video', 'hub-scene-video')) and any(
             k in chosen for k in ('hyperframes', 'hub-hyperframes')):
         raise ValueError('scene-video 와 HyperFrames 는 별도 세션으로 배정한다')
-    if not management and (not chosen or all(n.startswith('hub-') for n in chosen)):
+    if not management and preference not in chosen and all(n.startswith('hub-') for n in chosen):
         raise ValueError('사용할 수 있는 작업 스킬이 없다: ' + category)
     members = list(names) + chosen
     if not management and not a.skill:
@@ -362,6 +385,8 @@ def _profile(a, cfg, files, management):
         for n in ranked:
             if n in required or n.startswith('hub-'):
                 visit(n, set())
+        if preference and category == 'development':
+            ranked.sort(key=lambda n: n != 'codebase-memory')
         for n in ranked:
             size = len(chosen)
             visit(n, set())
@@ -369,11 +394,18 @@ def _profile(a, cfg, files, management):
                 del chosen[size:]
         if len(chosen) > 6 or not chosen or a.skill:
             raise ValueError('한 세션의 스킬은 선행 스킬 포함 6개까지 지정한다')
-    return dict(category=category, skills={n: str(files[n]) for n in chosen}, missing=missing, ranking=ranking,
+    skills = {n: str(files[n]) for n in chosen}
+    if not management:
+        mode, reason = lk_execution.choose(category, summary, getattr(a, 'message', None))
+        profile.update(execution_mode=mode, mode_reason=reason, inline_bundles=lk_inline.describe(skills))
+    return dict(category=category, skills=skills, missing=missing, ranking=ranking,
                 selection=selection, required=sorted(required), matched=sorted(weights), **profile)
 
 
-def prompt(selection):
+def prompt_parts(selection):
+    """Keep bundle bodies out of durable instructions, including Codex resumes."""
+    inline = ''
+    instructions = selection['instructions']
     if selection['category'] == 'management':
         role = ('You are the management hub. Delegate execution via lk spawn --category NAME or --task SUMMARY. '
                 'Use only management skills. Never load worker skill instructions here. '
@@ -389,21 +421,55 @@ def prompt(selection):
                 'Never deliver if prohibited or hub.deliveries is empty. '
                 'Confirm each destination and report links or blockers.')
     else:
-        role = ('Wait for the hub assignment. Use only the listed skills for this session. '
-                'Read the matching bundle first, then only relevant SKILL.md files and prerequisites. '
+        skills = selection['skills']
+        metadata = selection['inline_bundles']
+        inline = lk_inline.render(skills, metadata)
+        mode = selection['execution_mode']
+        role = ('Use only the listed skills for this session. '
                 'Do not use global discovery, shub show, or additional unlisted skills. '
-                'Respect scope and permissions. Report a missing prerequisite to the hub.')
+                'Respect scope and permissions. Report a missing prerequisite to the hub. '
+                f"Execution mode: {mode} ({selection['mode_reason']}). ")
+        if selection['engine'] == 'claude':
+            role = 'Wait for the hub assignment. ' + role
+        pending = [n for n in skills if n.startswith('hub-') and n not in metadata]
+        if pending:
+            role += 'Read the matching bundle first from its listed path (' + ', '.join(pending) + '). '
+        if inline and instructions in inline.splitlines():
+            instructions = ''
+        if mode == 'direct':
+            role += ('For self-contained questions, return only the requested answer from the supplied code. '
+                     'Skip tools and optional skill files after any mandatory reads. '
+                     'This overrides default bundle workflows. ')
+        elif mode == 'focused':
+            role += 'Limit work to the requested input and output. Use only necessary files and tools. '
+        if mode != 'direct' and not inline:
+            role += 'Read only relevant SKILL.md files and prerequisites. '
+        role += 'Always read explicitly requested and required skills and their prerequisites.'
+        if selection['required']:
+            role += ' Required skills: ' + ', '.join(selection['required']) + '.'
+        if selection['missing']:
+            role += ' Missing or excluded skills: ' + ', '.join(selection['missing']) + '.'
+        if selection['missing'] or all(n.startswith('hub-') for n in skills):
+            role += (' Bundle instructions do not establish tool availability. Verify access before using '
+                     'a tool. Report blocked steps to the hub and never claim unavailable tools or results.')
+        if selection['category'] == 'development' and mode != 'standard':
+            role += (' Apply group and bundle graph rules only to actual codebase investigation or changes. '
+                     'For those, always use the code graph first.')
+            instructions = instructions.replace('코드 그래프에서 변경 지점과 호출자를 확인한다. ', '', 1)
     if selection['category'] == 'management':
         role += ' Read hub-sessions first. For Codex use lk spawn --message, lk wait and lk send directly. Never use Paseo for Codex. Korean document prose may use --engine antigravity.'
     if 'officecli' in selection['skills']:
         role += ' Use OfficeCLI for Office files. Check tables, page breaks and editability.'
     if selection['category'] == 'web-design':
         role += ' Use Claude Design or an existing Claude Design export. Report unavailable access.'
-    if selection['engine'] == 'antigravity' and selection['category'] != 'management':
-        role = role.replace('Wait for the hub assignment. ', '')
-    if selection['category'] != 'management':
+    if selection['category'] != 'management' and not inline:
         role += ' The path list overrides bundle discovery instructions and optional candidates.'
-    return role + '\n' + selection['instructions'] + '\n' + json.dumps(selection['skills'], ensure_ascii=False)
+    return role + '\n' + instructions + '\n' + json.dumps(selection['skills'], ensure_ascii=False), inline
+
+
+def prompt(selection):
+    instructions, inline = prompt_parts(selection)
+    return instructions + ('\n' + inline if inline else '')
 
 
 def launch_hub(hub, a):

@@ -470,9 +470,15 @@ def spawn(a, extra, claude, paseo):
     base = snapshot(cwd)   # 세션이 쓰기 전에. lk close 가 띄운 폴더의 사용자 파일을 세션 변경과 가른다
     if a.engine == 'claude':
         sess = spawn_claude(a, extra, claude, cwd)
+        if selection:
+            # The appended system prompt may contain private bundle text.
+            sess['args'] = sess['args'][:-1] + ['<skill prompt>']
     elif direct:
-        instructions = lk_skills.prompt(selection) if selection else 'Work only within the assigned scope.'
-        instructions = instructions.replace('Wait for the hub assignment. ', '')
+        instructions = 'Work only within the assigned scope.'
+        if selection:
+            instructions, inline = lk_skills.prompt_parts(selection)
+            if inline:
+                first = inline + '\n\n' + first
         sess = lk_codex.prepare(hub, a, cwd, instructions, info['task'])
     else:
         if a.engine == 'paseo-codex':
@@ -482,7 +488,8 @@ def spawn(a, extra, claude, paseo):
     sess.setdefault('cwd', cwd)
     sess.setdefault('git_at_spawn', base)
     if selection:
-        sess['skill_profile'] = {'category': selection['category'], 'skills': list(selection['skills'])}
+        sess['skill_profile'] = {'category': selection['category'], 'skills': list(selection['skills']),
+                                 'execution_mode': selection['execution_mode']}
     sess.update(limits)
     sess.update({'spawned_at': iso(time.time()), 'by': caller(rows)})
     if limits and not sess.get('id'):
