@@ -10,6 +10,8 @@ import sys
 import time
 import uuid
 
+import lk_resume
+
 ISOLATE = ['--strict-config', '-c', 'skills.include_instructions=false', '--disable', 'skill_search']
 
 
@@ -140,6 +142,8 @@ def prepare(hub, a, cwd, instructions, task):
     row = dict(id=sid, name=a.name, engine='codex', via='direct', model=a.model or '',
                effort=a.effort or '', cwd=cwd, read_only=a.read_only, task=task,
                instructions=instructions, status='ready', created=time.time())
+    # spawn prepends any inline bundles to the assignment before calling start.
+    row['_first_chars'] = len(a.message or '')
     save(directory / 'state.json', row)
     return {k: row[k] for k in ('id', 'name', 'via', 'engine', 'model', 'effort', 'cwd')}
 
@@ -149,6 +153,10 @@ def start(path, text):
         row = load(path)
         if row['status'] not in ('ready', 'idle', 'error'):
             raise ValueError('실행 중이거나 닫힌 세션이다')
+        if row['status'] != 'idle':
+            row.pop('_resume', None)
+        if row['status'] != 'ready':
+            row.pop('_first_chars', None)
         row.update(status='running', reply='', error='', updated=time.time(), worker_pid=None, cli_pid=None)
         save(path, row)
         try:
@@ -174,8 +182,9 @@ def worker(path):
             raise ValueError('배정문을 읽지 못했다')
         env = {k: v for k, v in os.environ.items() if not k.startswith('PASEO_') and
                k not in ('CODEX_THREAD_ID', 'LANEKEEPER_ROUTED_HUB')}
-        prompt = row['instructions'] + '\n\n' + text
+        prompt, context = lk_resume.prompt(row, text)
         completed = False
+        started = False
         with (path.parent / 'stderr.log').open('wb') as err:
             with subprocess.Popen([shutil.which('codex') or 'codex', *args(row)], cwd=row['cwd'], env=env,
                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err) as p:
@@ -191,20 +200,20 @@ def worker(path):
                         if row.get('thread_id', thread) != thread:
                             raise ValueError('Codex 스레드 ID 불일치')
                         row['thread_id'] = thread
+                        started = True
                         save(path, row)
                     elif kind == 'item.completed' and event['item']['type'] == 'agent_message':
                         row['reply'] = event['item']['text']
                     elif kind == 'turn.completed':
                         completed = True
-                        row['usage'] = event.get('usage')
-                        totals = row.setdefault('total_usage', {})
-                        for key, value in (row['usage'] or {}).items():
-                            if isinstance(value, int):
-                                totals[key] = totals.get(key, 0) + value
+                        import lk_usage
+                        lk_usage.record(row, event.get('usage'))
                     elif kind == 'turn.failed':
-                        row['error'] = str(event.get('error', 'turn.failed'))[:500]
-        if p.returncode or not completed or not row.get('thread_id'):
+                        row['error'] = str(event.get('error') or 'turn.failed')[:500]
+        if p.returncode or row['error'] or not completed or not row.get('thread_id'):
             raise ValueError(row['error'] or 'Codex 실행 실패. 로그 ' + str(path.parent / 'stderr.log'))
+        if started:
+            lk_resume.remember(row, prompt, context)
         row['status'] = 'idle'
     except Exception as e:
         row.update(status='error', error=str(e))
@@ -231,6 +240,8 @@ def command(a, hub):
                 time.sleep(.25)
                 row = load(path)
         row.pop('instructions', None)
+        row.pop('_first_chars', None)
+        row.pop('_resume', None)
         print(json.dumps(row, ensure_ascii=False, indent=2))
         if a.cmd == 'wait' and row['status'] != 'idle':
             return 1

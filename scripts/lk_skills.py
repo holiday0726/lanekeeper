@@ -176,8 +176,18 @@ def classify(cfg, task, cwd=None):
         raise ValueError('로컬 임베딩 실패. --category 를 직접 지정한다: %s' % e)
     def score(key, vector):
         similarity = sum(x*y for x, y in zip(q, vector))
-        lengths = [len(word) for word in cfg.get('keywords', {}).get(key, [])
-                   if word.lower() in task.lower()]
+        text = task.lower()
+
+        def matches(word):
+            if word.lower() in text:
+                return True
+            # Allow spacing and object particles only between Korean keyword words.
+            if not re.fullmatch(r'[가-힣]+(?:\s+[가-힣]+)+', word):
+                return False
+            pattern = r'\s*(?:[을를]\s*)?'.join(word.split())
+            return re.search(pattern, text) is not None
+
+        lengths = [len(word) for word in cfg.get('keywords', {}).get(key, []) if matches(word)]
         return similarity + (min(0.35, 0.17 + max(lengths) * 0.025) if lengths else 0)
     ranked = sorted(((score(k, v), k) for k, v in zip(keys, vectors)), reverse=True)
     if not ranked or ranked[0][0] < opt['threshold'] or (
@@ -305,6 +315,11 @@ def _profile(a, cfg, files, management):
         names = [n for n in item['skills'] if n != '없음' and n not in conditional]
         optional = [n for n in item.get('optional', []) if n != '없음' and n not in conditional]
         no_defaults = not names
+        if preference:
+            import lk_candidates
+            if category in lk_candidates.ROUTES:
+                names = lk_candidates.select(category, hint, names, optional, files, deny)
+                no_defaults = False
         if preference and category == 'development' and len(names) > 5:
             # Select the requested stages before resolving their prerequisites.
             stages = {
@@ -317,14 +332,15 @@ def _profile(a, cfg, files, management):
             }
             names = [n for n in names if n not in stages or n.casefold() in hint or re.search(stages[n], hint)]
         names.extend(sorted(required - set(names)))
+        from lk_intent import requested
         for n, words in conditional.items():
-            hits = [w for w in words if w.casefold() in hint]
+            hits = [w for w in words if requested(hint, w)]
             if hits:
                 names.append(n)
                 required.add(n)
                 weights[n] = 2. + max(map(len, hits))
         for n in optional:
-            if n not in names and n.casefold() in hint:
+            if n not in names and requested(hint, n):
                 names.append(n)
                 weights[n] = 3.
         if preference and no_defaults and not weights:
@@ -402,10 +418,37 @@ def _profile(a, cfg, files, management):
                 selection=selection, required=sorted(required), matched=sorted(weights), **profile)
 
 
+def _prompt_skills(selection):
+    """Order independent paths consistently, keeping prerequisites before their users."""
+    skills = selection['skills']
+    if len(skills) < 2:
+        return skills
+    requires = {}
+    if selection['category'] != 'management':
+        # The plan contains paths, but not the dependency edges used by _profile.
+        path = location()
+        cfg = load(path if path.exists() else Path(__file__).with_name('skill-profiles.json'))
+        requires = cfg.get('requires', {})
+    remaining = sorted(skills, key=lambda n: (not n.startswith('hub-'), n))
+    ordered = {}
+    while remaining:
+        for name in remaining:
+            if not any(dep in remaining for dep in requires.get(name, ())):
+                ordered[name] = skills[name]
+                remaining.remove(name)
+                break
+        else:
+            raise ValueError('순환 의존성: ' + ', '.join(remaining))
+    return ordered
+
+
 def prompt_parts(selection):
     """Keep bundle bodies out of durable instructions, including Codex resumes."""
     inline = ''
     instructions = selection['instructions']
+    skills = _prompt_skills(selection)
+    output_rule = 'For large command or test outputs, review the summary and failing sections first.'
+    rules, details = [], []
     if selection['category'] == 'management':
         role = ('You are the management hub. Delegate execution via lk spawn --category NAME or --task SUMMARY. '
                 'Use only management skills. Never load worker skill instructions here. '
@@ -413,58 +456,65 @@ def prompt_parts(selection):
                 'Use lk skills explain --task with a sanitized routing summary preserving targets, order, '
                 'conditions and prohibitions. Omit secrets, personal data and private paths. '
                 'Give workers only their own task and verified inputs. Keep delivery details in the hub. '
+                'Prefer the same session for consecutive small edits to the same file within the same scope. '
+                'Use separate sessions when permissions or verification scope differ. '
                 'For kind=compound, check hub.checks (prior context, targets, folders and permissions). '
                 'Spawn each ready task separately using its category, task, engine and scope. '
                 'Parallelize independent tasks in isolated workspaces. Pass --read-only for plans. '
                 'Verify each depends_on result before handing it to the dependent worker. '
                 'Only the hub may perform hub.deliveries after verifying each document and authorization. '
                 'Never deliver if prohibited or hub.deliveries is empty. '
-                'Confirm each destination and report links or blockers.')
+                'Confirm each destination and report links or blockers. '
+                'Read hub-sessions first. For Codex use lk spawn --message, lk wait and lk send directly. '
+                'Never use Paseo for Codex. Korean document prose may use --engine antigravity.')
     else:
-        skills = selection['skills']
         metadata = selection['inline_bundles']
-        inline = lk_inline.render(skills, metadata)
+        # A partial snapshot depends on the original selection order at the byte limit.
+        original = selection['skills']
+        inline = lk_inline.render(original, metadata)
+        selected = {n: path for n, path in skills.items() if n in metadata}
+        if list(selected) != [n for n in original if n in metadata]:
+            inline = lk_inline.render(selected, metadata)
         mode = selection['execution_mode']
         role = ('Use only the listed skills for this session. '
                 'Do not use global discovery, shub show, or additional unlisted skills. '
                 'Respect scope and permissions. Report a missing prerequisite to the hub. '
-                f"Execution mode: {mode} ({selection['mode_reason']}). ")
+                'Always read explicitly requested and required skills and their prerequisites.')
         if selection['engine'] == 'claude':
-            role = 'Wait for the hub assignment. ' + role
+            rules.append('Wait for the hub assignment.')
+        details.append(f"Execution mode: {mode} ({selection['mode_reason']}).")
         pending = [n for n in skills if n.startswith('hub-') and n not in metadata]
         if pending:
-            role += 'Read the matching bundle first from its listed path (' + ', '.join(pending) + '). '
+            details.append('Read the matching bundle first from its listed path (' + ', '.join(pending) + ').')
         if inline and instructions in inline.splitlines():
             instructions = ''
         if mode == 'direct':
-            role += ('For self-contained questions, return only the requested answer from the supplied code. '
-                     'Skip tools and optional skill files after any mandatory reads. '
-                     'This overrides default bundle workflows. ')
+            rules.append('For self-contained questions, return only the requested answer from the supplied code. '
+                         'Skip tools and optional skill files after any mandatory reads. '
+                         'This overrides default bundle workflows.')
         elif mode == 'focused':
-            role += 'Limit work to the requested input and output. Use only necessary files and tools. '
+            rules.append('Limit work to the requested input and output. Use only necessary files and tools.')
         if mode != 'direct' and not inline:
-            role += 'Read only relevant SKILL.md files and prerequisites. '
-        role += 'Always read explicitly requested and required skills and their prerequisites.'
+            rules.append('Read only relevant SKILL.md files and prerequisites.')
         if selection['required']:
-            role += ' Required skills: ' + ', '.join(selection['required']) + '.'
+            details.append('Required skills: ' + ', '.join(sorted(set(selection['required']))) + '.')
         if selection['missing']:
-            role += ' Missing or excluded skills: ' + ', '.join(selection['missing']) + '.'
+            details.append('Missing or excluded skills: ' + ', '.join(sorted(set(selection['missing']))) + '.')
         if selection['missing'] or all(n.startswith('hub-') for n in skills):
-            role += (' Bundle instructions do not establish tool availability. Verify access before using '
-                     'a tool. Report blocked steps to the hub and never claim unavailable tools or results.')
+            rules.append('Bundle instructions do not establish tool availability. Verify access before using '
+                         'a tool. Report blocked steps to the hub and never claim unavailable tools or results.')
         if selection['category'] == 'development' and mode != 'standard':
-            role += (' Apply group and bundle graph rules only to actual codebase investigation or changes. '
-                     'For those, always use the code graph first.')
+            rules.append('Apply group and bundle graph rules only to actual codebase investigation or changes. '
+                         'For those, always use the code graph first.')
             instructions = instructions.replace('코드 그래프에서 변경 지점과 호출자를 확인한다. ', '', 1)
-    if selection['category'] == 'management':
-        role += ' Read hub-sessions first. For Codex use lk spawn --message, lk wait and lk send directly. Never use Paseo for Codex. Korean document prose may use --engine antigravity.'
-    if 'officecli' in selection['skills']:
-        role += ' Use OfficeCLI for Office files. Check tables, page breaks and editability.'
+        if not inline:
+            rules.append('The path list overrides bundle discovery instructions and optional candidates.')
+    if 'officecli' in skills:
+        rules.append('Use OfficeCLI for Office files. Check tables, page breaks and editability.')
     if selection['category'] == 'web-design':
-        role += ' Use Claude Design or an existing Claude Design export. Report unavailable access.'
-    if selection['category'] != 'management' and not inline:
-        role += ' The path list overrides bundle discovery instructions and optional candidates.'
-    return role + '\n' + instructions + '\n' + json.dumps(selection['skills'], ensure_ascii=False), inline
+        rules.append('Use Claude Design or an existing Claude Design export. Report unavailable access.')
+    lines = [role + ' ' + output_rule, *rules, *details, instructions, json.dumps(skills, ensure_ascii=False)]
+    return '\n'.join(lines), inline
 
 
 def prompt(selection):

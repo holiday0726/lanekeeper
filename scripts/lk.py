@@ -12,7 +12,7 @@
            [--category <분류> | --skill <이름> | --task <요약>] [--effort high] [--verify "<명령>"]... [--scope <경로>]... [--read-only] [--hub <허브>]
            [-- <claude 나 paseo run 인자>...]
   lk spawn --resident <agents.json resident 이름> [--cwd <폴더>] [--effort high] [--hub <허브>] [-- <claude 인자>...]
-  lk verify <T-YYYYMMDD-NN 또는 작업 세션 이름> [--session <이름 또는 id>] [--hub <허브>]
+  lk verify <T-YYYYMMDD-NN 또는 작업 세션 이름> [--session <이름 또는 id>] [--verbose] [--hub <허브>]
   lk close <이름 또는 id> [--hub <허브>]
 
 플러그인 bin/lk 가 이 파일을 부른다. 플러그인이 켜져 있으면 bin/ 이 Bash 도구 PATH 에 있다.
@@ -48,8 +48,9 @@ spawn 기록: <허브>/.lanekeeper/tasks/<T>.json 과 <저장소 git 공통 폴�
   antigravity)에는 lanekeeper 훅이 돌지 않아 경고하고 기록에만 남긴다.
 verify: T 기록의 verify 명령을 세션이 일한 폴더(lk close 와 같게 transcript 의 session_places 로 찾음. Paseo 세션은 띄운
   폴더)에서 셸로 돌리고, 그 폴더의 git rev-parse --git-dir 아래 lanekeeper/verify.jsonl 에 명령마다 한 줄
-  {"task", "session", "cmd", "exit", "head", "at"} 를 남긴다. 작업 트리 밖이라 "변경 없음" 검사에 걸리지 않는다. 기록에 세션이 여럿이면
-  마지막 것(--session 으로 고름). claude agents 에 없는 세션은 짧은 id 로 transcript 파일을 찾는다. 하나라도 실패면 1.
+  {"task", "session", "cmd", "exit", "head", "at"} 를 남긴다. 작업 트리 밖이라 "변경 없음" 검사에 걸리지 않는다.
+  원본은 같은 폴더 아래 실행별 디렉터리에 저장한다. --verbose 는 각 명령이 끝나면 전체 출력을 보여 준다.
+  기록에 세션이 여럿이면 마지막 것(--session 으로 고름). claude agents 에 없는 세션은 짧은 id 로 transcript 파일을 찾는다. 하나라도 실패면 1.
 close: claude agents --json 의 cwd 는 믿을 수 없어(떠 있는 세션은 옮겨 간 worktree 일 때도 있고, 멈춘 세션은 띄운 폴더다)
   세션이 일한 곳은 그 transcript 에서 찾는다(session_places).
   - 옮겨 간 worktree(worktree-state, relocated, EnterWorktree 결과) 하나하나: 커밋하지 않은 변경(무시되지 않은 새 파일 포함,
@@ -940,26 +941,14 @@ def session_workdir(sess, claude):
         return '', 'transcript 를 읽지 못했다(%s)' % e
 
 
-def run_verify(cmd, cwd):
-    """검증 명령 하나의 종료 코드. cd ... && ... 꼴도 받게 셸로 돌리고 출력은 그대로 흘려보낸다. 입력은 막는다."""
-    sys.stdout.flush()
-    sys.stderr.flush()
-    try:
-        return subprocess.run(cmd, shell=True, cwd=cwd, stdin=subprocess.DEVNULL, timeout=VERIFY_TIMEOUT).returncode
-    except subprocess.TimeoutExpired:
-        print('lk: %d초가 지나 멈췄다: %s' % (VERIFY_TIMEOUT, cmd), file=sys.stderr)
-        return 124
-    except OSError as e:
-        print('lk: 돌리지 못했다(%s): %s' % (e, cmd), file=sys.stderr)
-        return 127
-
-
 def verify(a, claude):
     """T 기록의 검증 명령을 세션이 일한 폴더에서 돌리고 <git-dir>/lanekeeper/verify.jsonl 에 명령마다 한 줄 남긴다.
 
     줄은 {"task", "session", "cmd", "exit", "head", "at"} 이다. git 폴더라 작업 트리의 변경 검사에 걸리지 않고, lk close 가 같은 자리를
     읽는다(verify_record). 모두 통과면 0, 하나라도 실패면 1, 돌리기 전에 거부하면 2.
     """
+    import lk_verify
+
     hub = need_hub(a)
     t = task_id(a.task)
     if not t:
@@ -992,22 +981,40 @@ def verify(a, claude):
     if not gd:
         raise Refuse('%s 는 git 저장소가 아니라 검증 기록 자리(<git-dir>/lanekeeper/verify.jsonl)가 없다' % where)
     out = os.path.join(where, gd, 'lanekeeper', 'verify.jsonl')
+    started = time.monotonic()
+    try:
+        logs = lk_verify.new_log_dir(out, t)
+    except OSError as e:
+        raise Fail('검증 로그 폴더를 만들지 못했다(%s): %s' % (out, e))
     passed = 0
-    for cmd in cmds:
+    for index, cmd in enumerate(cmds, 1):
         head = git_out(where, 'rev-parse', '--verify', '-q', 'HEAD') or ''
-        print('lk: 검증 %s(%s, %s, %s): %s' % (t, sess.get('name') or sess.get('id'), where, head[:8] or 'HEAD 없음', cmd))
-        code = run_verify(cmd, where)
+        log = logs / ('%04d.log' % index)
+        if a.verbose:
+            print('lk: 검증 %s(%s, %s, %s): %s' % (t, sess.get('name') or sess.get('id'), where, head[:8] or 'HEAD 없음', cmd))
         try:
-            os.makedirs(os.path.dirname(out), exist_ok=True)
+            code, reason = lk_verify.run_verify(cmd, where, log, VERIFY_TIMEOUT)
+        except OSError as e:
+            raise Fail('검증 로그를 남기지 못했다(%s): %s' % (log, e))
+        try:
             with open(out, 'a', encoding='utf-8', newline='\n') as f:
                 f.write(json.dumps({'task': t, 'cmd': cmd, 'exit': code, 'head': head, 'at': iso(time.time()),
                                     'session': sess.get('id')},
                                    ensure_ascii=False) + '\n')
         except OSError as e:
             raise Fail('검증 기록을 남기지 못했다(%s): %s' % (out, e))
-        print('lk: exit %d' % code)
         passed += code == 0
-    print('lk: %s 검증 %d개 중 %d개 통과. 기록 %s' % (t, len(cmds), passed, out))
+        if a.verbose or (code and index - passed <= lk_verify.MAX_FAILURES):
+            try:
+                lk_verify.show_result(index, code, reason, log, a.verbose)
+            except OSError as e:
+                raise Fail('검증 로그를 출력하지 못했다(%s): %s' % (log, e))
+    omitted = len(cmds) - passed - lk_verify.MAX_FAILURES
+    if not a.verbose and omitted > 0:
+        print('lk: 나머지 실패 %d개는 원본 로그 참조' % omitted)
+    session = str(sess.get('name') or sess.get('id') or '')[:100]
+    print('lk: %s(%s) 검증 %d개 중 %d개 통과 (%.2f초). 기록 %s. 원본 %s' %
+          (t, session, len(cmds), passed, time.monotonic() - started, out, logs))
     return 0 if passed == len(cmds) else 1
 
 
@@ -1289,6 +1296,7 @@ def main(argv=None, claude=run_claude, paseo=None):
                                        '남긴다')
     vp.add_argument('task', metavar='T-YYYYMMDD-NN', help='T 번호(작업 세션 이름도 받는다)')
     vp.add_argument('--session', default='', metavar='이름|id', help='T 에 세션이 여럿일 때 고른다. 없으면 마지막에 띄운 세션')
+    vp.add_argument('--verbose', action='store_true', help='명령마다 실행이 끝나면 전체 출력을 보여 준다')
     vp.add_argument('--hub', default='', help='허브 폴더')
     a = ap.parse_args(argv)
     try:
