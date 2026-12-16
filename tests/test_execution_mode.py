@@ -86,7 +86,7 @@ def test_direct_inline_and_fallback(hub, capsys):
     profile = plan(hub, task=CODE)
     assert profile['inline_bundles'] == {}
     prompt = sk.prompt(profile)
-    assert BODY not in prompt and 'Read the matching bundle first' in prompt and meta['path'] in prompt
+    assert BODY not in prompt and 'Read the matching bundle first' in prompt and json.dumps(meta['path'], ensure_ascii=False) in prompt
 
 
 def test_inline_group_workflow_is_given_once_and_scoped(hub):
