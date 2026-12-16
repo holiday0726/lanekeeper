@@ -39,7 +39,11 @@ lk send "$name" "그중 첫 번째 단계를 한 문장으로 다시 써 줘."
 lk status "$name"
 ```
 
-다시 `idle`이 되면 `lk close "$name"`으로 닫습니다. Codex 대화 기록은 남습니다. 다음 작업에는 새 이름을 쓰세요.
+Codex를 직접 실행하면 `lk send`는 로컬 기록에서 같은 스레드의 직전 요청이 끝났는지 확인합니다. 이 기록이 있고 세션 설정과 스킬이 그대로일 때만 반복 지침을 줄입니다. 그 외에는 지침을 모두 다시 보냅니다. CLI에서 지침을 강제로 줄일 수는 없습니다.
+
+같은 검토를 계속하려면 세션을 열어 두세요. [한 세션을 이어 쓸 때와 작업을 나눌 때](docs/session-strategy.ko.md)에서는 두 작업을 병렬로 진행하다가 한쪽만 다시 검증하는 예를 소개합니다.
+
+검토를 마치고 다시 `idle`이 되면 `lk close "$name"`으로 닫습니다. Codex 대화 기록은 남습니다. 다음 작업에는 새 이름을 쓰세요.
 
 ## 세션별 스킬 배정
 
@@ -92,7 +96,9 @@ lk spawn --name task-T20261215-04-prose --cwd "$PWD" --category document \
 
 기본 묶음 7개는 [설정 파일](scripts/skill-profiles.json)에 있습니다. 카탈로그 없이 처음 설정할 때는 `lk skills init`을 실행하세요. `~/.lanekeeper/groups/document.json` 같은 파일에서 `model`, `effort`, `instructions`를 바꾸면 새 세션부터 적용됩니다. `lk skills sync`는 그룹별 JSON 파일을 유지합니다.
 
-스킬 선택은 세션에 전달하는 지침만 바꿉니다. 설치 파일과 다른 세션 설정은 유지됩니다. 쓰기 범위는 [세션 명령](#세션-명령-lk)에서 별도로 정합니다. [그룹 설정과 의존성 처리](docs/session-skills.md)
+LaneKeeper는 공통 지침을 항상 같은 순서로 먼저 쓰고 선택한 스킬 정보를 덧붙입니다. `lk` CLI로 프롬프트 캐시 적중을 보장할 수는 없습니다.
+
+스킬을 선택해도 설치 파일과 다른 세션 설정은 그대로입니다. 쓰기 범위는 [세션 명령](#세션-명령-lk)에서 별도로 정합니다. [그룹 설정과 의존성 처리](docs/session-skills.md)
 
 ## 무엇이 들어 있나
 
@@ -386,10 +392,12 @@ lanekeeper 가 거는 훅은 3개까지입니다. 지금은 SessionStart 하나,
 |---|---|
 | `lk spawn --name task-T20261215-03-fix --cwd "$PWD" --verify "python3 -m pytest -q"` | 일반 셸에서 Claude 작업 세션을 열고 검증 명령을 등록합니다. `lk hub` 안에서는 묶음, 스킬 또는 작업 요약도 지정합니다. |
 | `lk spawn --resident NAME` | `agents.json`에 등록한 상주 세션을 엽니다. |
-| `lk status NAME` | Codex의 진행 상태와 최근 답변을 확인합니다. |
+| `lk status NAME` | Codex의 진행 상태와 최근 답변을 확인합니다. `usage`는 최근 요청의 사용량, `total_usage`는 세션 누적 사용량입니다. |
 | `lk send NAME - < followup.md` | 대기 중인 Codex에 파일로 작성한 요청을 보냅니다. 첫 요청은 `spawn`에 `--message - < assignment.md`로 전달합니다. |
 | `lk verify T-20261215-03` | 작업 폴더에서 등록한 명령을 실행하고 종료 코드와 HEAD를 기록합니다. |
 | `lk close NAME` | Git 상태를 확인하고 `.lanekeeper/closed.jsonl`에 결과를 남깁니다. 현재 커밋의 검증이 빠졌으면 경고합니다. |
+
+`lk verify`는 결과 요약과 실패한 명령의 출력 일부, 원본 로그 경로를 표시합니다. 검증을 다시 돌리지 않고 전체 출력을 보려면 원본 로그를 여세요. `lk verify T-20261215-03 --verbose`로 실행하면 각 명령이 끝날 때마다 전체 출력이 나옵니다.
 
 동시 작업 상한은 `LANEKEEPER_MAX_TASKS`로 정합니다. 기본값은 8입니다. Codex 직접 실행 시 같은 허브의 직접 실행 세션만 셉니다. Paseo가 필요한 경우에만 `--engine paseo-codex` 또는 `--engine antigravity`를 지정합니다. [Claude와 Paseo 명령 상세](docs/session-commands.ko.md)
 
@@ -424,6 +432,8 @@ claude plugin validate --strict .       # 매니페스트 검사
 ```
 
 Windows 에서는 `python3` 자리에 `py -3` 을 씁니다. 훅 시험은 Windows 한국어 로캘과 같은 조건(표준 입출력 기본값 cp949)으로 돌아갑니다. GitHub Actions 가 push 마다 Linux 와 Windows 에서 같은 시험을 돌립니다([.github/workflows/test.yml](.github/workflows/test.yml)).
+
+GitHub 카탈로그의 16개 그룹에 속한 요청 100건은 `tests/check_skill_catalog.py`로 점검합니다. 로컬 `bge-m3-ko` 서버를 켜고 [임시 HOME에서 점검하는 방법](docs/session-skills.md#카탈로그-점검)을 따르세요. 스크립트는 작업 세션을 열거나 외부 스킬 도구를 실행하지 않습니다.
 
 ## 라이선스와 출처
 

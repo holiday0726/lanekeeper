@@ -22,6 +22,24 @@ lk skills explain --category document --task "문장 교정"
 
 카탈로그에 `external.json`이 있으면 lk가 Git으로 해당 파일에 지정한 외부 스킬 자료를 가져온다. 같은 이름의 스킬을 이미 설치했다면 기존 스킬을 먼저 쓴다. 공유 저장소에는 실행용 CLI가 없다. 작업에 필요한 플러그인과 실행 도구는 별도로 설치한다.
 
+## 카탈로그 점검
+
+저장소 루트에서 Bash로 아래 명령을 실행한다. 자동 분류에는 `127.0.0.1:8765`에서 실행 중인 `bge-m3-ko`가 필요하다. 괄호 안에서만 임시 `HOME`을 써서 GitHub 카탈로그를 설치하고 점검한다.
+
+```sh
+(
+  set -e
+  unset LANEKEEPER_HUB_DIR
+  HOME=$(mktemp -d)
+  export HOME
+  mkdir "$HOME/hub"
+  bin/lk skills init --catalog https://github.com/holiday0726/chan-skills.git
+  python3 tests/check_skill_catalog.py --hub "$HOME/hub" --output "$HOME/report.json"
+)
+```
+
+16개 그룹의 요청 100건 중 80건은 자동 분류하고 20건은 그룹을 지정한다. 스크립트는 그룹과 엔진, 선택하거나 제외할 스킬을 예상값과 비교하고 실제 `SKILL.md` 경로와 묶음 원문이 프롬프트에 들어갔는지 확인한다. 작업 세션을 열거나 외부 스킬 도구를 실행하지 않는다. 출력한 경로의 JSON 파일에서 `failed_ids`와 요청별 `errors`를 확인한다.
+
 ## 그룹 설정
 
 기본 그룹은 저장소의 [scripts/groups](../scripts/groups)에 있다. 기본 7개 카테고리는 카탈로그를 가져오지 않아도 사용할 수 있다.
@@ -61,7 +79,31 @@ lk skills explain --category scene-video --task "입수음 교체"
 lk skills explain --category scene-video --task "발표용 PPSX도 제작"
 ```
 
-그룹 JSON의 `required`는 항상 필요하다. `conditional`은 요청에 지정한 단어가 있으면 필수로 추가한다. 묶음을 직접 지정하면 `--task` 또는 요약이 없을 때 첫 배정문으로 이 조건을 확인한다. `matched`는 조건에 맞은 스킬, `missing`은 누락된 후보를 보여 준다. 필수 스킬과 선행 스킬이 없으면 시작하지 않는다. 카탈로그를 동기화하면 가져온 묶음의 구성은 다시 읽고 개별 그룹 JSON은 유지한다.
+그룹 JSON의 `required`에 넣은 스킬은 항상 필요하다. `conditional`에 넣은 스킬은 요청이 조건에 맞을 때만 필수다. 묶음을 직접 지정하면 `--task`로 조건을 확인하고 요약이 없으면 첫 배정문을 쓴다. 필수 스킬이나 그 선행 스킬이 하나라도 없으면 배정을 거부한다.
+
+### 선택 스킬과 누락 확인
+
+스킬 이름을 직접 쓰지 않아도 요청에 맞는 선택 스킬을 추가하려면 `optional_triggers`에 스킬 이름과 키워드 목록을 넣는다. 예를 들어 `glossary`라는 스킬을 설치했다면 `~/.lanekeeper/groups/document.json`에 다음 항목을 추가한다.
+
+```json
+{
+  "optional_triggers": {
+    "glossary": ["용어 풀이", "용어집"]
+  }
+}
+```
+
+```sh
+lk skills explain --category document --task "용어집 작성"
+```
+
+요청에 “용어집”이 들어 있어 `matched`에 `glossary`가 나온다. 실제 배정 경로는 `skills`에서 확인한다. `glossary`나 그 선행 스킬을 지우고 같은 명령을 실행하면 `missing`에 `glossary`가, `missing_reasons`에 누락 사유가 나온다. 새 세션은 나머지 스킬로 진행한다. `optional_triggers`에 필수 스킬을 넣어도 필수 조건은 그대로다.
+
+### 카탈로그를 바꾼 뒤
+
+`lk skills sync`는 사용자 그룹 JSON을 유지한다. 원격 카탈로그를 동기화하면 새 배정부터 갱신한 내용을 쓰고 기존 세션은 배정 당시의 스냅샷을 계속 참조한다.
+
+로컬 카탈로그나 사용자 설치 폴더에서 기존 세션에 배정한 `SKILL.md`를 지우면 선택 스킬이라도 Codex의 `lk send`가 재개를 거부한다. 허브에 누락을 알리고 필수 스킬은 먼저 복구한다. `lk skills explain`으로 경로를 다시 확인한 뒤 새 세션에 작업을 맡긴다.
 
 ## 실행 모드와 묶음 원문
 
@@ -116,9 +158,12 @@ lk close task-T20261215-01-scene
 
 - `--engine codex`와 Codex 전용 그룹은 Codex CLI를 직접 실행한다. Paseo와 Claude 실행 파일이 없어도 된다. 사용자 계정에 Codex CLI와 인증이 필요하다. 0.167.1에서 확인했다.
 - 실제 배정문은 `--message`로 보낸다. 생략하면 한 번의 대기 요청을 실행한다. 긴 배정문은 `--message - < assignment.md`로 전달한다. `--task`는 분류용 요약이다. `--category`는 묶음, `--skill`은 개별 스킬이다.
-- `lk status`에서 상태, 최근 답변, 사용량과 스레드 ID를 확인한다. idle이면 같은 스레드에 `lk send 이름 - < followup.md`로 이어서 요청한다. 실행 중에는 중복 전송과 종료를 거부한다. 오류는 status 및 해당 세션의 stderr.log로 확인한다.
+- `lk status`에서 상태, 최근 답변, 스레드 ID와 사용량을 확인한다. `usage`는 최근 요청의 사용량, `total_usage`는 세션 누적 사용량이다. Codex CLI가 보고한 수치가 누적값인지 로컬 기록으로 확인할 수 없으면 요청별 값으로 보고 더한다.
+- 같은 파일을 같은 범위에서 고칠 때는 `idle` 상태에서 `lk send 이름 - < followup.md`로 이어서 요청한다. 권한이나 검증 범위가 달라지면 [세션을 나누는 기준과 WF1 재개 예시](session-strategy.ko.md)를 참고해 새 세션을 연다. 실행 중에는 중복 전송과 종료를 거부한다. 오류는 `lk status`와 해당 세션의 `stderr.log`에서 확인한다.
 - Codex는 기본 workspace-write, `--read-only`는 읽기 전용이다. Claude 전용 `--scope`는 거부한다. 필요하면 별도 worktree에서 실행한다. Git 상태 검사와 검증 기록은 `lk close`에서 확인한다. 종료는 로컬 세션을 닫고 Codex 이력을 보존한다.
 - 상태와 최근 답변은 사용자 홈의 `.lanekeeper/codex/` 아래 허브별로 분리한다. 직접 실행 경로의 동시 작업 상한과 중복 이름 검사는 해당 허브의 직접 실행 세션을 대상으로 한다. 기존 Paseo 방식은 `--engine paseo-codex`로만 명시할 수 있고 스킬 그룹과 함께 사용할 수 없다.
+
+lk는 공통 지침을 프롬프트 앞에 같은 순서로 배치한다. 이 순서가 캐시 적중을 보장하지는 않는다. `lk send`는 Codex의 로컬 기록에서 같은 스레드의 직전 입력과 완료 여부를 확인한 뒤에만 반복 지침을 줄인다. 기록이 없거나 대화가 압축됐거나 지침, 스킬 파일, 실행 설정이 달라지면 지침을 모두 다시 보내고 지정한 경로에서 묶음 원문을 다시 읽도록 안내한다.
 
 ## 자동 선택
 
@@ -126,7 +171,7 @@ lk close task-T20261215-01-scene
 
 `--cwd`에 storyboard.md와 tools/scene.py 또는 scene.py가 함께 있으면 장면 번호나 효과음 요청에 scene-video를 우선한다.
 
-NumPy가 있으면 [Graph of Skills](https://github.com/davidliuk/graph-of-skills)의 전이 행렬과 Personalized PageRank로 요청에 맞은 스킬에 가중치를 주고 선행 관계를 반영한다. 없으면 선언 순서로 처리한다. 결과의 ranking 필드는 각각 gos, declared다. 필수 의존성을 포함해 최대 6개 경로를 전달한다. 미설치 후보를 경고하고, 명시한 개별 스킬이나 필수 선행 스킬이 없으면 거부한다.
+NumPy가 있으면 [Graph of Skills](https://github.com/davidliuk/graph-of-skills)의 전이 행렬과 Personalized PageRank로 요청에 맞은 스킬에 가중치를 주고 선행 관계를 반영한다. 없으면 선언 순서로 처리한다. 결과의 ranking 필드는 각각 gos, declared다. 필수 의존성을 포함해 최대 6개 경로를 전달한다. `--skill`로 직접 지정한 스킬과 그 선행 스킬도 필수다.
 
 
 ## 세션 확인과 종료
@@ -135,4 +180,5 @@ NumPy가 있으면 [Graph of Skills](https://github.com/davidliuk/graph-of-skill
 - `lk wait NAME --timeout 300`은 Codex 응답을 기다린다. 종료 코드는 idle 0, 실패 1, 시간 초과 124다. 시간 초과로 작업이 중지되지는 않는다.
 - `lk recover NAME`은 실행 프로세스가 사라진 세션을 error로 바꾼다. 다시 보낼 때는 `lk send`, 닫을 때는 `lk close`를 사용한다.
 - `lk verify NAME`은 그 세션의 명령과 작업 폴더를 사용한다. 이름이 같으면 `lk verify T-20261215-01 --session ID`로 구분한다. 작업 번호만 지정하면 쓰기 가능한 마지막 세션을 우선한다.
+- 기본 출력에는 결과 요약과 처음 실패한 명령 최대 3개의 로그 일부가 나온다. 실행마다 `<git-dir>/lanekeeper/` 아래 새 폴더에 명령별 표준 출력과 표준 오류를 한 파일로 저장한다. 전체 출력은 요약에 나온 원본 경로에서 확인한다. `lk verify NAME --verbose`는 검증을 다시 실행하고 각 명령이 끝나면 전체 출력을 보여 준다.
 - `lk usage`는 종료 기록의 세션별 스킬, 토큰 사용량, 검증 여부를 보여 준다. 수집하지 못한 값은 null이다.

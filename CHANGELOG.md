@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Put common worker instructions first in a fixed order. In direct Codex sessions, shorten repeated instructions only after verifying the previous turn in the same thread and checking that settings and skills still match.
+- Show a summary, failure excerpts and raw log paths with `lk verify`. Use `--verbose` for full output after each command finishes.
+- Add `tests/check_skill_catalog.py` to check skill selection and prompt contents for 100 requests across 16 catalog groups without starting workers.
 - Import skill files from a trusted public GitHub repository or a local folder with `lk skills init --catalog`. Use `lk skills sync --catalog` with existing settings and `lk skills sync` for later updates. Locally installed skills take precedence.
 - Select `execution_mode` automatically from the `--task` summary. Preview compound requests with `lk skills explain` and assign each task separately.
 - Include selected `hub-*` bundles in worker prompts with their paths and SHA256 hashes, up to 4096 bytes per bundle and 8192 bytes total. `lk skills explain` shows only metadata in `inline_bundles`.

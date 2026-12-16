@@ -39,6 +39,8 @@ lk send "$name" "Rewrite the first of those steps in one sentence."
 lk status "$name"
 ```
 
+In direct Codex sessions, `lk send` shortens repeated instructions only if the local log confirms the previous turn completed in the same thread and the settings and skills still match. Otherwise it resends the full instructions. You cannot force this shortcut from the CLI.
+
 Wait for `idle` again, then run `lk close "$name"`. Codex keeps the transcript. Choose a fresh name for your next task.
 
 ## Choose skills for a session
@@ -92,7 +94,9 @@ Use `lk doctor` to check prerequisites and `lk list` to find sessions. For Codex
 
 The [default profile](scripts/skill-profiles.json) lists seven groups. To start without a catalog, run `lk skills init`. Edit `model`, `effort` or `instructions` in a file such as `~/.lanekeeper/groups/document.json`. Changes apply to new sessions. `lk skills sync` preserves your group JSON files.
 
-Skill selection controls which instructions reach the session. It leaves installed files and other sessions alone. Set write permissions separately with [session commands](#session-commands-lk). [Configuration and dependencies in Korean](docs/session-skills.md)
+LaneKeeper puts common instructions first in a fixed order, followed by details for the selected skills. The `lk` CLI cannot force a prompt cache hit.
+
+Skill selection leaves installed files and other sessions alone. Set write permissions separately with [session commands](#session-commands-lk). [Configuration and dependencies in Korean](docs/session-skills.md)
 
 ## What is in it
 
@@ -390,10 +394,12 @@ The plugin adds `bin/lk` to the Bash tool’s `PATH`. To find the hub, `lk` chec
 |---|---|
 | `lk spawn --name task-T20261215-03-fix --cwd "$PWD" --verify "python3 -m pytest -q"` | Start a Claude worker from a regular shell and register a check. Inside `lk hub`, also specify a category, skill or task summary. |
 | `lk spawn --resident NAME` | Start a resident listed in `agents.json`. |
-| `lk status NAME` | Read the status and latest reply from Codex. |
+| `lk status NAME` | Read the status and latest reply from Codex. Check `usage` for the latest request and `total_usage` for the session. |
 | `lk send NAME - < followup.md` | Send a file to an idle Codex thread. For the first turn, use `--message - < assignment.md` with `spawn`. |
 | `lk verify T-20261215-03` | Run the registered checks in the working directory and record each exit code and HEAD. |
 | `lk close NAME` | Check Git state and append the result to `.lanekeeper/closed.jsonl`. Missing verification for the current commit produces a warning. |
+
+`lk verify` prints a summary, excerpts from failed checks and the path to the raw logs. Open the logs to inspect the same run. To see full output after each command finishes, run `lk verify T-20261215-03 --verbose`.
 
 `LANEKEEPER_MAX_TASKS` defaults to 8. Direct Codex launches count only direct sessions in the same hub. To use Paseo explicitly, select `--engine paseo-codex` or `--engine antigravity`. [Claude and Paseo command reference](docs/session-commands.en.md)
 
@@ -428,6 +434,24 @@ claude plugin validate --strict .       # manifest check
 ```
 
 On Windows use `py -3` in place of `python3`. The hook tests run under the same conditions as a Korean Windows locale (standard I/O default cp949). GitHub Actions runs the same tests on Linux and Windows for every push ([.github/workflows/test.yml](.github/workflows/test.yml)).
+
+### Check skill selection against the GitHub catalog
+
+Run this in Bash from the repository root with `bge-m3-ko` listening on `127.0.0.1:8765`. The subshell uses a temporary `HOME` for both the GitHub catalog and the check.
+
+```sh
+(
+  set -e
+  unset LANEKEEPER_HUB_DIR
+  HOME=$(mktemp -d)
+  export HOME
+  mkdir "$HOME/hub"
+  bin/lk skills init --catalog https://github.com/holiday0726/chan-skills.git
+  python3 tests/check_skill_catalog.py --hub "$HOME/hub" --output "$HOME/report.json"
+)
+```
+
+The script checks 100 requests across 16 groups. It checks the selected group, engine and skills, then compares the paths and bundle text in the prompt with the catalog files. It starts no workers and runs no external skill tools. Open the JSON file at the printed path to inspect `failed_ids` and each case's `errors`.
 
 ## License and credits
 
