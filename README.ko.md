@@ -382,7 +382,7 @@ $env:HUB_DIR = "C:\Users\<나>\hub"; $env:PORT = "4990"; py -3 C:\Users\<나>\la
 
 lanekeeper 가 거는 훅은 3개까지입니다. 지금은 SessionStart 하나, PreToolUse 하나로 둘이고, 새 검사는 훅을 더하기 전에 이 둘에 넣습니다.
 
-레인 쓰기 보호 훅은 판정을 마칠 때마다(막든 지나가든) 허브 폴더의 `.lanekeeper/lane_guard.json` 에 시각, 세션 id 앞 8자리, 도구 이름을 남깁니다. Claude Code 가 훅을 아예 건너뛰면 아무것도 막히지 않고 명령이 그대로 돌기 때문에, `lk doctor` 와 대시보드는 이 파일을 봅니다. 차례 중인 Claude 작업 세션(`claude agents --json` 에서 `status` 가 `busy`)이 있는데 기록이 없거나 30분보다 오래됐으면 경고합니다. 기준은 `LANEKEEPER_GUARD_STALE_MINUTES` 로 바꿉니다. 긴 명령 하나만 도는 세션은 그동안 훅을 부르지 않으니, 경고는 세션 기록의 PreToolUse 훅 오류와 플러그인 설정을 확인하라고 안내합니다.
+레인 쓰기 보호 훅은 판정을 마칠 때마다(막든 지나가든) 허브 폴더의 `.lanekeeper/lane_guard.json` 에 시각, 세션 id 앞 8자리, 도구 이름을 남깁니다. Claude Code 가 훅을 아예 건너뛰면 아무것도 막히지 않고 명령이 그대로 돌기 때문에, `lk doctor` 와 대시보드는 이 파일을 봅니다. 차례 중인 Claude 작업 세션(`claude agents --json` 에서 `status` 가 `busy`)이 있는데 기록이 없거나 30분보다 오래됐으면 경고합니다. 기준은 `LANEKEEPER_GUARD_STALE_MINUTES` 로 바꿉니다. 긴 명령 하나만 돌거나 훅이 보지 않는 도구(Read, Grep, MCP 도구)만 쓰는 세션은 그동안 훅을 부르지 않으니, 경고는 세션 기록의 PreToolUse 훅 오류와 플러그인 설정을 확인하라고 안내합니다.
 
 ### 쓰기 범위
 

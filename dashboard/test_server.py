@@ -862,12 +862,13 @@ def test_http_guard_warning(tmp_path):
     hub = tmp_path / 'hub'
     (hub / '.lanekeeper').mkdir(parents=True)
     mark = hub / '.lanekeeper' / 'lane_guard.json'
-    env = dict(PATH=fake_claude(str(tmp_path), [busy]) + os.pathsep + os.environ.get('PATH', ''))
+    env = dict(PATH=fake_claude(str(tmp_path), [busy]) + os.pathsep + os.environ.get('PATH', ''),
+               HOME=str(tmp_path))   # 이 PC 의 ~/.codex, ~/.claude 를 읽지 않는다
     port, p = serve(str(hub), **env)
     try:
         st, _, body = get(port, '/api/agents')
         d = json.loads(body)
-        assert st == 200 and busy['name'] in [a.get('name') for a in d['agents']], body   # 이 PC 의 Codex 세션도 섞인다
+        assert st == 200 and [a['name'] for a in d['agents']] == [busy['name']], body
         assert d['guard'] and 'lane_guard' in d['guard'] and '없다' in d['guard'], d['guard']
         old = datetime.fromtimestamp(time.time() - 3600).astimezone().isoformat(timespec='seconds')
         mark.write_text(json.dumps({'at': old}), encoding='utf-8')
@@ -881,4 +882,4 @@ def test_http_guard_warning(tmp_path):
     js = {n: open(os.path.join(server.ROOT, 'js', n), encoding='utf-8').read() for n in ('core.js', 'main.js', 'agents.js')}
     assert "let guardWarn = ''" in js['core.js']
     assert "guardWarn = d.guard || ''" in js['main.js'], 'pollAgents 가 응답의 guard 를 버리지 않는다'
-    assert "guardWarn ? h('div', { class: 'banner'" in js['agents.js'], '목록 화면 위에 경고 띠를 띄운다'
+    assert "guardWarn ? h('div', { class: 'banner' }, guardWarn)" in js['agents.js'], '목록 화면 위에 경고 띠를 띄운다'

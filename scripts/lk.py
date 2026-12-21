@@ -1236,6 +1236,8 @@ def guard_check(hub, claude):
     try:
         why = guard_warning(hub, agents(claude))
     except Fail as e:
+        if not shutil.which('claude'):
+            return                                    # claude 가 없는 PC(Codex 전용)에는 훅이 도는 Claude 세션도 없다
         why = '%s. 그래서 lane_guard 기록은 보지 못했다' % e
     if why:
         print('lk: 경고: ' + why, file=sys.stderr)

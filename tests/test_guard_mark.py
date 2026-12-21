@@ -10,6 +10,7 @@ import subprocess
 import sys
 import time
 from datetime import datetime
+from types import SimpleNamespace
 
 import pytest
 
@@ -187,5 +188,26 @@ def test_doctor_quiet_when_fresh_or_idle(place, monkeypatch, capsys):
 
 def test_doctor_survives_claude_failure(place, monkeypatch, capsys):
     hub, _ = place
+    monkeypatch.setattr(lk.shutil, 'which', lambda n: '/usr/bin/' + n)
     code, err = doctor(hub, Agents([], code=1), monkeypatch, capsys)
     assert code == 0 and 'lane_guard' in err and 'claude agents' in err, err
+    monkeypatch.setattr(lk.shutil, 'which', lambda n: None)
+    assert doctor(hub, Agents([], code=127), monkeypatch, capsys) == (0, ''), 'claude 가 없는 PC 는 조용하다'
+
+
+def test_doctor_catches_hook_that_never_ran(place, monkeypatch, capsys):
+    """훅이 아예 실행되지 않는 고장의 재현. 옵션 값이 settings.json 에 없어 Claude Code 가 훅을 건너뛰면(선택 옵션 치환,
+    또는 required 옵션인데 값이 비는 경우) 차단도 오류 출력도 없고 남는 흔적은 기록이 없다는 것뿐이다."""
+    hub, work = place
+    claude = Agents([BUSY])
+    code, err = doctor(hub, claude, monkeypatch, capsys)
+    assert code == 0 and '없다' in err and BUSY['name'] in err, '작업 세션이 일하는데 훅이 한 번도 돌지 않았다: ' + err
+    assert hook(hub, {'tool_name': 'Bash', 'tool_input': {'command': 'ls'}, 'session_id': '288358c1-x', 'cwd': str(work)},
+                work) == (0, '')
+    assert doctor(hub, claude, monkeypatch, capsys) == (0, ''), '훅이 돌면 조용하다'
+
+    later = time.time() + 45 * 60                     # 그 뒤로 훅이 멈추고 45분이 지났다
+    monkeypatch.setattr(hubpath, 'time', SimpleNamespace(time=lambda: later, strftime=time.strftime,
+                                                         localtime=time.localtime))
+    code, err = doctor(hub, claude, monkeypatch, capsys)
+    assert code == 0 and ('45분' in err or '44분' in err) and '기준 30분' in err, err

@@ -386,7 +386,7 @@ A broken `agents.json` with no `lanes` in it keeps only the hub folder protected
 
 lanekeeper keeps to three hooks at most. It has two now, one SessionStart and one PreToolUse. New checks go into these before another hook is added.
 
-Each time the lane write guard finishes a check, blocked or not, it writes the time, the first 8 characters of the session id and the tool name to `.lanekeeper/lane_guard.json` in the hub folder. When Claude Code skips the hook altogether, nothing is blocked and the command runs, so `lk doctor` and the dashboard read this file instead. They warn when a Claude task session is in a turn (`status` is `busy` in `claude agents --json`) and the record is missing or older than 30 minutes. Set `LANEKEEPER_GUARD_STALE_MINUTES` to change the limit. A session running one long command calls no hook meanwhile, so the warning asks you to check the session transcript for PreToolUse hook errors and the plugin settings.
+Each time the lane write guard finishes a check, blocked or not, it writes the time, the first 8 characters of the session id and the tool name to `.lanekeeper/lane_guard.json` in the hub folder. When Claude Code skips the hook altogether, nothing is blocked and the command runs, so `lk doctor` and the dashboard read this file instead. They warn when a Claude task session is in a turn (`status` is `busy` in `claude agents --json`) and the record is missing or older than 30 minutes. Set `LANEKEEPER_GUARD_STALE_MINUTES` to change the limit. A session running one long command, or using only tools the hook does not watch (Read, Grep, MCP tools), calls no hook meanwhile, so the warning asks you to check the session transcript for PreToolUse hook errors and the plugin settings.
 
 ### Write scope
 
