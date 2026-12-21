@@ -1436,7 +1436,8 @@ def test_hub_management_only(skill_home, hub, monkeypatch):
     assert 'hub-sessions' in args[-1] and 'officecli' not in args[-1]
     assert 'PRIVATE INSTRUCTIONS' not in args[-1]
     assert 'sanitized routing summary' in args[-1] and 'full request' not in args[-1]
-    assert 'kind=compound' in args[-1] and 'hub.deliveries' in args[-1]
+    assert '--task alone is refused' in args[-1] and 'kind=compound' not in args[-1]
+    assert 'Only the hub may deliver' in args[-1]
 
 
 def test_session_profiles_are_independent(skill_home, hub, repo):
@@ -1476,7 +1477,9 @@ def test_single_skill_and_prerequisite(skill_home, hub, repo):
 @pytest.mark.parametrize('flags', [
     ['--skill', 'humanizer'], ['--skill', 'hub-sessions'], ['--skill', 'does-not-exist'],
     ['--category', 'missing'], ['--category', 'document', '--engine', 'claude'],
-    ['--category', 'document', '--', '--plugin-dir', '/other'], []
+    ['--category', 'document', '--', '--plugin-dir', '/other'], [], ['--task', 'x'],
+    ['--category', 'document', '--skill', 'does-not-exist'], ['--category', 'document', '--skill', 'humanizer'],
+    ['--category', 'document', '--skill', 'hub-sessions'],
 ])
 def test_no_silent_fallback_to_global_skills(skill_home, hub, repo, flags, monkeypatch):
     monkeypatch.setenv('LANEKEEPER_ROUTED_HUB', '1')
@@ -1485,27 +1488,13 @@ def test_no_silent_fallback_to_global_skills(skill_home, hub, repo, flags, monke
     assert not c.did('--bg')
 
 
-def test_local_classification_keeps_query_private(skill_home, hub, repo, monkeypatch):
-    def vectors(options, texts):
-        return [[1., 0.]] + [[1., 0.] if 'PPSX' in t else [0., 1.] for t in texts[1:]]
-    monkeypatch.setattr(skill_home, 'embed', vectors)
+def test_task_summary_is_not_recorded(skill_home, hub, repo):
     c = Claude()
     assert spawn(c, '--name', 'task-T20261114-01-a', '--cwd', str(repo), '--hub', str(hub),
-                 '--task', 'PRIVATE BRIEF') == 0
+                 '--category', 'scene-video', '--task', 'PRIVATE BRIEF') == 0
     import lk_codex as cx
     assert 'scene-video' in next(cx.sessions(hub))[1]['instructions']
     assert 'PRIVATE BRIEF' not in (hub / '.lanekeeper/tasks/T-20261114-01.json').read_text(encoding='utf-8')
-
-
-def test_ambiguous_or_unavailable_model(skill_home, hub, repo, monkeypatch):
-    c = Claude()
-    def offline(*args):
-        raise ConnectionRefusedError()
-    for fn in [offline, lambda opt, texts: [[1., 0.]] * len(texts)]:
-        monkeypatch.setattr(skill_home, 'embed', fn)
-        assert spawn(c, '--name', 'task-T20261114-01-a', '--cwd', str(repo), '--hub', str(hub),
-                     '--task', 'unknown') != 0
-    assert not c.did('--bg')
 
 
 def test_mixed_video_engines_refused(skill_home, hub, repo):
@@ -1533,29 +1522,6 @@ def test_catalog_import_and_caps(skill_home, tmp_path, hub, monkeypatch):
     assert 'hyperframes' not in sk.prompt(result)
     monkeypatch.setattr(sk, 'graph_order', lambda *a: (_ for _ in ()).throw(ImportError()))
     assert sk.plan(args, hub)['ranking'] == 'declared'
-
-
-def test_embedding_never_follows_redirects(skill_home, monkeypatch):
-    class MockHTTP:
-        def __init__(self, host, port, timeout):
-            assert host == '127.0.0.1' and port == 8765
-        def request(self, method, path, data, headers):
-            assert method == 'POST' and path == '/v1/embeddings'
-            assert json.loads(data)['input'] == ['hello']
-        def getresponse(self):
-            return self
-        def close(self):
-            pass
-        def read(self, limit):
-            return b'{"data":[{"index":0,"embedding":[1,2]}]}'
-        status = 302
-    monkeypatch.setattr(skill_home.http.client, 'HTTPConnection', MockHTTP)
-    options = {'port': 8765, 'model': 'test', 'dimension': 1024}
-    with pytest.raises(ValueError, match='302'):
-        skill_home.embed(options, ['hello'])
-    MockHTTP.status = 200
-    with pytest.raises(ValueError, match='차원'):
-        skill_home.embed(options, ['hello'])
 
 
 def test_direct_document_session(skill_home, hub, repo, paseo, monkeypatch, capsys):
@@ -1614,7 +1580,7 @@ def test_direct_codex_hub(skill_home, hub, monkeypatch):
     [cmd] = calls
     assert 'skills.include_instructions=false' in cmd
     assert 'hub-sessions' in cmd[-1] and 'officecli' not in cmd[-1]
-    assert 'depends_on' in cmd[-1] and '--read-only' in cmd[-1]
+    assert 'prerequisite result' in cmd[-1] and '--read-only' in cmd[-1]
 
 
 def test_document_routing_and_conditional_skills(skill_home, hub, capsys):
@@ -1681,15 +1647,6 @@ def test_skill_sync_preserves_group_and_uses_only_requested_extras(skill_home, t
     assert sk.load(group) == {'model': 'my-choice'}
 
 
-def test_project_route_without_embedding(skill_home, hub, repo, monkeypatch, capsys):
-    (repo / 'storyboard.md').touch()
-    (repo / 'scene.py').touch()
-    monkeypatch.setattr(skill_home, 'embed', lambda *a: pytest.fail('unexpected request'))
-    assert lk.main(['skills', 'route', '--task', 'S11 베어링 2초 더 보여줘',
-                    '--cwd', str(repo), '--hub', str(hub)]) == 0
-    assert json.loads(capsys.readouterr().out)['category'] == 'scene-video'
-
-
 def test_verify_follows_session_not_last_assignment(hub, repo):
     for key, cmd in [('first', 'echo first'), ('second', 'echo second')]:
         lk.record_spawn(str(hub), str(repo), VT, [cmd],
@@ -1737,221 +1694,112 @@ def test_supervisor_profile(skill_home, hub, repo, monkeypatch):
     assert '--settings' in command and 'hub-sessions' in command[-1] and 'officecli' not in command[-1]
 
 
-COMPOUND = ('어제 말한 WF1 워크플로 오류 수정하고 WF2 적재 파이프라인 고도화 계획 세워줘 '
-            '완료되면 gdrive에 지정된 폴더에 각각 문서 작성해서 올려줘')
-
-
-@pytest.fixture
-def development(skill_home):
-    for name in ('codebase-memory', 'git-message'):
-        folder = skill_home.Path.home() / '.claude/skills' / name
-        folder.mkdir()
-        (folder / 'SKILL.md').touch()
-    return skill_home
-
-
-@pytest.mark.parametrize('action', ['route', 'explain'])
-def test_compound_route(development, hub, capsys, action):
+def explain(hub, capsys, *args):
     capsys.readouterr()
-    assert lk.main(['skills', action, '--hub', str(hub), '--task', COMPOUND]) == 0
-    result = json.loads(capsys.readouterr().out)
-    first, second, doc1, doc2 = result['tasks']
-    assert [t['category'] for t in result['tasks']] == ['development'] * 2 + ['document'] * 2
-    assert first['engine'] == 'claude' and 'codebase-memory' in first['skills']
-    assert doc1['engine'] == 'codex' and 'chan-humanizer' in doc1['skills']
-    assert 'WF1' in first['task'] and 'WF2' in second['task']
-    assert first['scope'] == 'modify' and second['read_only']
-    assert all('gdrive' not in t['task'] and '올려' not in t['task'] for t in result['tasks'])
-    assert 'WF1 워크플로 오류 수정' in doc1['task'] and 'WF2' not in doc1['task']
-    assert 'WF2 적재 파이프라인 고도화 계획' in doc2['task'] and 'WF1' not in doc2['task']
-    assert all(word not in d['task'] for d in (doc1, doc2) for word in ('각각', '폴더', '완료되면'))
-    assert first['depends_on'] == second['depends_on'] == []
-    assert [doc1['depends_on'], doc2['depends_on']] == [[first['id']], [second['id']]]
-    assert [d['depends_on'] for d in result['hub']['deliveries']] == [[doc1['id']], [doc2['id']]]
-    assert not (hub / '.lanekeeper/tasks').exists()
+    code = lk.main(['skills', 'explain', '--hub', str(hub), *args])
+    out = capsys.readouterr()
+    return code, (json.loads(out.out) if code == 0 else out.err)
 
 
-def test_compound_variants(development, hub, capsys):
-    def route(task):
-        capsys.readouterr()
-        assert lk.main(['skills', 'route', '--hub', str(hub), '--task', task]) == 0
-        return json.loads(capsys.readouterr().out)['tasks']
-
-    a, b, doc = route('결제 버그 수정 및 커밋하고 검색 API 개선 계획 수립 후 통합 보고서 DOCX로 작성')
-    assert a['matched'] == ['git-message'] and not b['matched']
-    assert doc['matched'] == ['officecli'] and doc['depends_on'] == [a['id'], b['id']]
-    a, b = route('로그인 오류를 고치고, 주문 서비스 리팩터링 계획을 세워 주세요')
-    assert not a['read_only'] and b['read_only']
-    a, b, d1, d2 = route('검색 버그 고쳐주고 배송 API 개선 계획 세워서 각각 DOCX 보고서 작성 후 업로드')
-    assert all(doc['matched'] == ['officecli'] for doc in (d1, d2))
-    assert d2['depends_on'] == [b['id']]
-    a, b = route('인증 서비스 수정 후 결제 모듈 조사')
-    assert b['depends_on'] == [a['id']] and b['read_only']
-
-
-@pytest.mark.parametrize('task', ['오류 수정과 개선 계획을 담은 보고서 작성해서 올려줘',
-                                  '오류 수정 및 개선 계획을 담은 문서 작성',
-                                  'API 오류 분석 및 수정 계획을 포함한 보고서 작성',
-                                  'API 버그 수정 계획서 작성', '문서 오타 수정하고 표도 확인',
-                                  '로그인 오류 수정하고 테스트해줘', 'PPTX 작성 후 드라이브에 업로드'])
-def test_single_output_keeps_classifier(skill_home, hub, monkeypatch, capsys, task):
-    monkeypatch.setattr(skill_home, 'classify', lambda cfg, summary, cwd: 'document')
-    capsys.readouterr()
-    assert lk.main(['skills', 'explain', '--hub', str(hub), '--task', task]) == 0
-    assert json.loads(capsys.readouterr().out)['category'] == 'document'
-
-
-def test_compound_spawn_refused_before_launch(skill_home, hub, repo, capsys):
+@pytest.mark.parametrize('extra', [[], ['--cwd', '.'], ['--engine', 'codex']])
+def test_task_alone_is_refused(skill_home, hub, repo, capsys, extra):
+    code, err = explain(hub, capsys, '--task', 'x', *extra)
+    assert code == 2
+    assert '--category 또는 --skill 을 지정한다' in err and 'web-design' in err and 'document' in err
     c = Claude()
-    assert spawn(c, '--name', PNAME, '--cwd', str(repo), '--hub', str(hub), '--task', COMPOUND) == 2
-    assert 'lk skills explain' in capsys.readouterr().err
+    assert spawn(c, '--name', 'task-T20261114-01-a', '--cwd', str(repo), '--hub', str(hub), '--task', 'x') == 2
+    err = capsys.readouterr().err
+    assert '--task 만으로는 배정하지 않는다' in err and 'development' in err
     assert not c.calls and not (hub / '.lanekeeper/tasks').exists()
 
 
-@pytest.mark.parametrize('task, category', [
-    ('제안서 문구 수정하고 PPTX로 만들어 줘', 'document'),
-    ('영상 효과음 수정하고 발표자료 만들어줘', 'scene-video'),
-    ('소개글 수정하고 보고서 작성', 'document'),
-    ('영상 자막 오류 수정하고 발표자료 만들어 줘', 'scene-video'),
-])
-def test_non_development_uses_original_classifier(skill_home, hub, monkeypatch, capsys, task, category):
-    seen = []
+def test_routing_requires_category_or_skill(skill_home, hub, capsys):
+    code, err = explain(hub, capsys)
+    assert code == 2 and '--category 또는 --skill 을 지정한다' in err and '--task 만으로는' not in err
+    code, err = explain(hub, capsys, '--category', 'missing')
+    assert code == 2 and '알 수 없는 카테고리: missing' in err
 
-    def classify(cfg, summary, cwd):
-        seen.append(summary)
-        return category
 
-    monkeypatch.setattr(skill_home, 'classify', classify)
+def test_skill_adds_to_category_defaults(skill_home, hub, capsys):
+    code, group = explain(hub, capsys, '--category', 'agent-team')
+    assert code == 0 and set(group['skills']) == {'paseo', 'paseo-advisor'}
+    code, both = explain(hub, capsys, '--category', 'agent-team', '--skill', 'chan-humanizer')
+    assert code == 0 and both['category'] == 'agent-team' and both['selection'] == 'category+skill'
+    assert set(both['skills']) == set(group['skills']) | {'chan-humanizer'}
+    assert 'chan-humanizer' in both['required'] and both['missing'] == group['missing']
+    assert both['ranking'] == group['ranking']
+    for key in ('engine', 'model', 'effort', 'instructions', 'execution_mode'):
+        assert both[key] == group[key], key
+    code, chosen = explain(hub, capsys, '--category', 'agent-team', '--skill', 'chan-humanizer',
+                           '--model', 'my-model', '--effort', 'xhigh')
+    assert code == 0 and chosen['model'] == 'my-model' and chosen['effort'] == 'xhigh'
+    # A group whose own skills are all missing still works with an explicit skill.
+    code, web = explain(hub, capsys, '--category', 'web-design', '--skill', 'chan-humanizer')
+    assert code == 0 and set(web['skills']) == {'hub-web-design', 'chan-humanizer'}
+    assert set(web['missing']) == {'hallmark', 'design-taste-frontend', 'frontend-design'}
+    assert web['model'] == 'sonnet'
+
+
+def test_explicit_skill_with_category_must_be_available(skill_home, hub, capsys):
+    for name, reason in [('does-not-exist', '미설치 또는 제외된 스킬'), ('humanizer', '미설치 또는 제외된 스킬'),
+                         ('hub-sessions', '관리 스킬')]:
+        code, err = explain(hub, capsys, '--category', 'agent-team', '--skill', name)
+        assert code == 2 and reason in err, name
+
+
+def test_explicit_skills_survive_the_session_limit(skill_home, hub):
+    from types import SimpleNamespace
+    sk = skill_home
+    names = ['s%d' % i for i in range(1, 9)]
+    for name in names:
+        folder = sk.Path.home() / '.claude/skills' / name
+        folder.mkdir()
+        (folder / 'SKILL.md').touch()
+    cfg = sk.load(sk.location())
+    cfg['categories']['many'] = dict(description='many', skills=names[:7])
+    sk.location().write_text(json.dumps(cfg))
+    a = SimpleNamespace(category='many', skill=['s8'], task=None)
+    selected = sk.plan(a, hub)
+    assert len(selected['skills']) == 6 and 's8' in selected['skills']
+    a.skill = names[1:]
+    with pytest.raises(ValueError, match='6개까지'):
+        sk.plan(a, hub)
+
+
+def test_skill_without_group_is_unchanged(skill_home, hub, capsys):
+    code, alone = explain(hub, capsys, '--skill', 'chan-humanizer')
+    assert code == 0 and alone['category'] == 'individual' and alone['selection'] == 'skill'
+    assert list(alone['skills']) == ['chan-humanizer'] and alone['required'] == []
+    code, hinted = explain(hub, capsys, '--skill', 'chan-humanizer', '--task', 'x')
+    assert code == 0 and hinted == alone
+
+
+def test_spawn_and_explain_use_the_same_rules(skill_home, hub, repo, capsys):
+    code, preview = explain(hub, capsys, '--category', 'agent-team', '--skill', 'chan-humanizer', '--task', 'x')
+    assert code == 0
+    c = Claude()
+    assert spawn(c, '--name', 'task-T20261114-01-a', '--cwd', str(repo), '--hub', str(hub),
+                 '--category', 'agent-team', '--skill', 'chan-humanizer', '--task', 'x') == 0
+    row = json.loads((hub / '.lanekeeper/tasks/T-20261114-01.json').read_text(encoding='utf-8'))['sessions'][0]
+    assert row['skill_profile']['skills'] == list(preview['skills'])
+    assert row['skill_profile']['category'] == 'agent-team'
+    command = c.did('--bg')[0]
+    assert command[command.index('--model') + 1] == preview['model']
+    assert json.loads(command[-1].splitlines()[-1]) == preview['skills']
+
+
+@pytest.mark.parametrize('embedding', [None, {'port': 'not a port'}])
+def test_embedding_settings_are_ignored(skill_home, hub, capsys, monkeypatch, embedding):
+    sk = skill_home
+    cfg = sk.load(sk.location())
+    if embedding is None:
+        cfg.pop('embedding')
+    else:
+        cfg['embedding'] = embedding
+    sk.location().write_text(json.dumps(cfg))
+    code, plan = explain(hub, capsys, '--category', 'document', '--task', '문장 교정')
+    assert code == 0 and set(plan['skills']) == {'chan-humanizer'}
+    monkeypatch.setattr(sk.shutil, 'which', lambda name: None)
     capsys.readouterr()
-    assert lk.main(['skills', 'route', '--hub', str(hub), '--task', task]) == 0
-    assert seen == [task]
-    assert json.loads(capsys.readouterr().out)['category'] == category
-
-
-@pytest.mark.parametrize('ending', ['작성만 하고 업로드하지 마', '업로드하지 마', '공유하지 말고', '전달하지 마', '올리지 마세요',
-                                    '공유 폴더에 업로드하지 말아줘', '전송은 하지 말 것', '업로드 금지',
-                                    '공유 폴더는 참고만 해'])
-def test_no_delivery(development, hub, capsys, ending):
-    task = 'WF1 오류 수정하고 WF2 개선 계획 세워줘 각각 보고서 ' + ending
-    capsys.readouterr()
-    assert lk.main(['skills', 'explain', '--hub', str(hub), '--task', task]) == 0
-    plan = json.loads(capsys.readouterr().out)
-    assert len(plan['tasks']) == 4
-    assert plan['hub']['deliveries'] == []
-    assert '전달' not in plan['hub']['next_step']
-    assert all('보고서' in d['task'] and '공유' not in d['task'] for d in plan['tasks'][2:])
-
-
-@pytest.mark.parametrize('sequence', ['한 다음', '한 뒤에', '하고 나서', ' 후'])
-def test_sequential_document_briefs(development, hub, capsys, sequence):
-    folder = development.Path.home() / '.claude/skills/archify'
-    folder.mkdir()
-    (folder / 'SKILL.md').touch()
-    task = (f'로그인 API 오류 수정{sequence} 결제 모듈 개선 계획 세워줘 '
-            '완료되면 각각 구성도가 있는 DOCX 보고서 작성해서 공유 폴더에 업로드해줘')
-    capsys.readouterr()
-    assert lk.main(['skills', 'route', '--hub', str(hub), '--task', task]) == 0
-    plan = json.loads(capsys.readouterr().out)
-    a, b, first, second = plan['tasks']
-    assert b['depends_on'] == [a['id']] and b['read_only']
-    assert '로그인 API 오류 수정' in first['task'] and '결제' not in first['task']
-    assert '결제 모듈 개선 계획' in second['task'] and '로그인' not in second['task']
-    for doc in (first, second):
-        assert doc['matched'] == ['archify', 'officecli']
-        assert all(word in doc['task'] for word in ('구성도', 'DOCX', '보고서'))
-        assert not any(word in doc['task'] for word in ('각각', '공유', '폴더', '업로드', '완료되면', '세워줘'))
-    assert len(plan['hub']['deliveries']) == 2
-    assert all('공유 폴더' in d['request'] for d in plan['hub']['deliveries'])
-
-
-@pytest.fixture
-def routing_examples(development, hub, capsys, monkeypatch):
-    monkeypatch.setattr(development, 'embed', lambda *_: pytest.fail('unexpected embedding request'))
-
-    def route(task, *options):
-        capsys.readouterr()
-        assert lk.main(['skills', 'explain', '--hub', str(hub), '--task', task, *options]) == 0
-        return json.loads(capsys.readouterr().out)
-
-    return route
-
-
-def test_routing_examples_code_restrictions(routing_examples):
-    plan = routing_examples('회원 API 오류 수정하고 결제 API 개선 계획 세워 줘. 각각 보고서 작성해서 Drive에 올려줘. 코드는 배포하지 마')
-    assert len(plan['hub']['deliveries']) == 2
-    assert '코드는 배포하지 마' in plan['summary']
-    plan = routing_examples('코드는 수정하지 말고 결제 API 오류 원인만 분석해 줘. 결과는 문서로 작성해서 Drive에 올려 줘')
-    analysis, doc = plan['tasks']
-    assert analysis['read_only'] and doc['depends_on'] == [analysis['id']]
-    assert [d['depends_on'] for d in plan['hub']['deliveries']] == [[doc['id']]]
-
-
-@pytest.mark.parametrize('destination, count', [
-    ('공유 폴더에 저장해 줘', 1), ('Drive에 저장해 줘', 1), ('구글 드라이브에 저장', 1),
-    ('로컬 폴더에 저장해 줘', 0), ('로컬 드라이브에 저장', 0), ('업로드는 절대 하지 마', 0),
-    ('Drive에 저장하지 마', 0), ('외부 공유 없이 로컬에 저장', 0),
-    ('외부 공유 없이 공유 폴더에 저장', 0), ('Drive에 올리지 말아줘', 0), ('업로드하지 마', 0),
-])
-def test_routing_examples_storage(routing_examples, destination, count):
-    plan = routing_examples('결제 API 오류 분석하고 결과를 보고서로 작성해서 ' + destination)
-    analysis, doc = plan['tasks']
-    assert analysis['read_only'] and doc['depends_on'] == [analysis['id']]
-    assert len(plan['hub']['deliveries']) == count
-
-
-def test_routing_examples_document_only(routing_examples):
-    task = '결제 오류 수정 계획서 작성해 줘'
-    plan = routing_examples(task)
-    assert plan['category'] == 'document' and 'tasks' not in plan
-    assert routing_examples(task, '--category', 'development')['category'] == 'development'
-
-
-@pytest.mark.parametrize('formatting, count', [('각각 보고서', 2), ('통합 보고서 하나로', 1)])
-def test_routing_examples_report_dependencies(routing_examples, formatting, count):
-    plan = routing_examples(f'로그인 API 오류 수정하고 결제 모듈 장애 분석해 줘. {formatting} 작성해서 Drive에 올려 줘')
-    fix, analysis, *docs = plan['tasks']
-    assert not fix['read_only'] and analysis['read_only']
-    assert fix['depends_on'] == analysis['depends_on'] == []
-    assert len(docs) == count
-    ids = [fix['id'], analysis['id']]
-    assert [doc['depends_on'] for doc in docs] == ([ids] if count == 1 else [[key] for key in ids])
-    assert [d['depends_on'] for d in plan['hub']['deliveries']] == [[doc['id']] for doc in docs]
-
-
-def test_routing_examples_analysis_before_change(routing_examples):
-    plan = routing_examples('주문 API 변경 영향을 분석한 다음 주문 서비스 코드를 수정해 줘. 결과는 DOCX 보고서로 작성해 줘')
-    analysis, fix, doc = plan['tasks']
-    assert analysis['read_only'] and not fix['read_only']
-    assert fix['depends_on'] == [analysis['id']]
-    assert doc['depends_on'] == [analysis['id'], fix['id']] and 'officecli' in doc['skills']
-    assert not plan['hub']['deliveries']
-
-
-@pytest.mark.parametrize('task', [
-    '로그인 API 장애 원인 조사하고 보고서 작성해 줘. 업로드는 나중에 내가 할게',
-    '서비스 오류를 분석해 줘. 결과 보고서만 작성하고 공유는 내가 직접 할게',
-    '인증 API 장애 분석하고 보고서 작성해 줘. 전달은 제가 직접 하겠습니다',
-    '결제 모듈 오류 분석하고 보고서 작성해 줘. 제가 나중에 직접 업로드할게요',
-    '서버 오류 조사하고 보고서 작성해 줘. 업로드는 내가 직접 올릴게',
-])
-def test_routing_examples_user_delivery(routing_examples, task):
-    plan = routing_examples(task)
-    analysis, doc = plan['tasks']
-    assert analysis['read_only'] and doc['depends_on'] == [analysis['id']]
-    assert not plan['hub']['deliveries']
-
-
-def test_routing_examples_user_selected_folder(routing_examples):
-    plan = routing_examples('서버 오류 조사하고 보고서 작성해서 내가 지정한 폴더에 올려줘')
-    assert [d['depends_on'] for d in plan['hub']['deliveries']] == [[plan['tasks'][1]['id']]]
-
-
-def test_routing_examples_diagram_after_analysis(routing_examples, development):
-    folder = development.Path.home() / '.claude/skills/archify'
-    folder.mkdir()
-    (folder / 'SKILL.md').touch()
-    plan = routing_examples('백엔드 API 호출 구조 분석하고 구성도를 포함한 DOCX 문서 작성해 줘')
-    analysis, doc = plan['tasks']
-    assert analysis['category'] == 'development' and analysis['read_only']
-    assert doc['category'] == 'document' and doc['depends_on'] == [analysis['id']]
-    assert {'officecli', 'archify', 'chan-humanizer'} <= doc['skills'].keys()
+    assert lk.main(['doctor', '--hub', str(hub)]) == 0
+    assert 'embedding' not in json.loads(capsys.readouterr().out)

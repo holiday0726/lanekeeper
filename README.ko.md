@@ -71,18 +71,18 @@ lk skills init --catalog https://github.com/holiday0726/chan-skills.git
 
 ### 작업에 맞는 스킬 고르기
 
-허브에 자연어로 일을 맡기려면 위 터미널에서 `lk hub --engine codex`를 실행합니다. Claude 허브는 `lk hub`로 엽니다. 두 허브 모두 관리 스킬만 안내받습니다. 작업 세션을 열 때는 아래 세 방법 중 하나로 스킬을 고릅니다. 세션을 열기 전에 `lk skills explain`으로 실행 모드와 모델, 스킬 경로를 확인하세요.
+허브에 자연어로 일을 맡기려면 위 터미널에서 `lk hub --engine codex`를 실행합니다. Claude 허브는 `lk hub`로 엽니다. 두 허브 모두 관리 스킬만 안내받습니다. 작업 세션을 열 때는 묶음(`--category`)이나 개별 스킬(`--skill`)을 지정하거나 둘을 함께 지정합니다. 세션을 열기 전에 `lk skills explain`으로 실행 모드와 모델, 스킬 경로를 확인하세요.
 
 ```sh
 lk skills explain --category document --engine antigravity
 lk skills explain --category document --task "PPTX"
+lk skills explain --category web-design --skill chan-humanizer
 lk skills route --skill officecli
-lk skills route --task "제안서 문체를 다듬어 줘"
 ```
 
-`--task`에 민감정보를 뺀 짧은 요약을 쓰면 lk가 `execution_mode`를 자동으로 정합니다. 복합 요청은 `lk skills explain`으로 배정안을 확인하고 하위 작업마다 따로 배정하세요. 하위 작업은 자동으로 실행되지 않습니다. Codex에 보낼 실제 배정문은 `--message`에 씁니다.
+`--task`에는 민감정보를 뺀 짧은 요약을 `--category`나 `--skill`과 함께 씁니다. lk는 이 요약으로 조건부 스킬과 `execution_mode`를 정합니다. `--task`만으로는 묶음을 고르지 않습니다. `--category`나 `--skill` 없이 주면 묶음 목록과 함께 거부합니다. 여러 작업이 섞인 요청은 허브가 나눠서 작업마다 따로 배정합니다. 미리 보기는 작업 세션을 열지 않습니다. Codex에 보낼 실제 배정문은 `--message`에 씁니다.
 
-`--category`나 `--skill`을 지정하면 임베딩 서버 없이 쓸 수 있습니다. 자동 선택 시에는 규칙으로 요청을 나누거나 분류할 수 없을 때만 로컬 임베딩 서버에 요약과 묶음 설명을 보냅니다. 기본값은 `127.0.0.1:8765`의 `bge-m3-ko`입니다. 분류 결과가 모호하면 묶음을 직접 지정하세요.
+`--category`와 `--skill`을 함께 주면 묶음 기본 스킬에 지정한 스킬을 더합니다. 엔진, 모델과 effort는 묶음 설정을 따르고 `--model`이나 `--effort`를 주면 그 값을 씁니다. `--category` 없이 `--skill`만 주면 지정한 스킬만 씁니다. 배정에는 임베딩 서버가 필요 없습니다. `skill-profiles.json`에 `embedding` 항목이 남아 있어도 읽지 않습니다.
 
 | 묶음 | 기본 실행 환경 | 작업에 쓰는 스킬과 지침 |
 |---|---|---|
@@ -446,7 +446,7 @@ claude plugin validate --strict .       # 매니페스트 검사
 
 Windows 에서는 `python3` 자리에 `py -3` 을 씁니다. 훅 시험은 Windows 한국어 로캘과 같은 조건(표준 입출력 기본값 cp949)으로 돌아갑니다. GitHub Actions 가 push 마다 Linux 와 Windows 에서 같은 시험을 돌립니다([.github/workflows/test.yml](.github/workflows/test.yml)).
 
-GitHub 카탈로그의 16개 그룹에 속한 요청 100건은 `tests/check_skill_catalog.py`로 점검합니다. 로컬 `bge-m3-ko` 서버를 켜고 [임시 HOME에서 점검하는 방법](docs/session-skills.md#카탈로그-점검)을 따르세요. 스크립트는 작업 세션을 열거나 외부 스킬 도구를 실행하지 않습니다.
+GitHub 카탈로그의 16개 그룹에 속한 요청 100건은 `tests/check_skill_catalog.py`로 점검합니다. [임시 HOME에서 점검하는 방법](docs/session-skills.md#카탈로그-점검)을 따르세요. 스크립트는 작업 세션을 열거나 외부 스킬 도구를 실행하지 않습니다.
 
 ## 라이선스와 출처
 

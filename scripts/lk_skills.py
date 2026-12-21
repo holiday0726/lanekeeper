@@ -1,14 +1,11 @@
 """Session-local skill plans. No mutation of agent roots, settings or plugin caches."""
-import http.client
 import json
-import math
 import os
 from pathlib import Path
 import re
 import subprocess
 import shutil
 import lk_codex
-import lk_compound
 import lk_execution
 import lk_inline
 from types import SimpleNamespace
@@ -20,7 +17,7 @@ FLAG = '--disable-slash-commands'
 def parser(sub, spawn):
     spawn.add_argument('--category', help='작업 세션 전용 스킬 묶음')
     spawn.add_argument('--skill', action='append', default=[], help='개별 작업 스킬 (여러 번)')
-    spawn.add_argument('--task', help='로컬 임베딩으로 분류할 짧은 작업 요약')
+    spawn.add_argument('--task', help='--category 나 --skill 과 함께 주는 짧은 작업 요약(단독으로는 배정하지 않는다)')
     hub = sub.add_parser('hub', help='관리 스킬만 안내하는 Claude 또는 Codex 허브 시작')
     hub.add_argument('--hub', default='')
     hub.add_argument('--engine', choices=['claude', 'codex'], default='claude')
@@ -38,7 +35,7 @@ def parser(sub, spawn):
     route.add_argument('--effort')
     route.add_argument('--skill', action='append', default=[])
     route.add_argument('--task')
-    route.add_argument('--cwd', help='프로젝트 단서 확인용 폴더')
+    route.add_argument('--cwd', help='예전 호환용. 배정에 쓰지 않는다')
     route.add_argument('--management', action='store_true')
 
 
@@ -131,72 +128,6 @@ def defaults(a, category, members):
                 instructions=cfg.get('instructions', ''))
 
 
-def embed(options, texts):
-    # Fixed loopback, no proxies or redirects. Only summaries and category labels.
-    client = http.client.HTTPConnection('127.0.0.1', int(options['port']), timeout=4)
-    try:
-        data = json.dumps({'model': options['model'], 'input': texts})
-        client.request('POST', '/v1/embeddings', data, {'Content-Type': 'application/json'})
-        response = client.getresponse()
-        if response.status != 200:
-            raise ValueError('embedding HTTP %d' % response.status)
-        rows = sorted(json.loads(response.read(4_000_000))['data'], key=lambda r: r['index'])
-    finally:
-        client.close()
-    if [r['index'] for r in rows] != list(range(len(texts))):
-        raise ValueError('임베딩 응답 개수 오류')
-    vectors = []
-    for row in rows:
-        v = row['embedding']
-        length = math.sqrt(sum(x*x for x in v))
-        if not length or not math.isfinite(length) or len(v) != options['dimension']:
-            raise ValueError('임베딩 벡터 또는 차원 오류')
-        vectors.append([x/length for x in v])
-    return vectors
-
-
-def classify(cfg, task, cwd=None):
-    # Only inspect filenames in the assigned directory. Explicit categories always win.
-    if cwd and (Path(cwd) / 'storyboard.md').is_file() and (
-            (Path(cwd) / 'tools/scene.py').is_file() or (Path(cwd) / 'scene.py').is_file()):
-        if re.search(r'장면|효과음|입수음|\bS[0-9]+|렌더', task, re.I) and not re.search(
-                r'hyperframes|html 영상', task, re.I) and 'scene-video' in cfg['categories']:
-            return 'scene-video'
-
-    # An explicit request to write a plan document is a single deliverable.
-    if 'document' in cfg['categories'] and re.search(
-            r'계획서(?:를)?\s*작성(?:해\s*(?:줘|주세요)?|해줘요|하세요|해라|부탁해)?[.!?\s]*$', task):
-        return 'document'
-
-    keys = list(cfg['categories'])
-    opt = cfg['embedding']
-    try:
-        q, *vectors = embed(opt, [task] + [cfg['categories'][k]['description'] for k in keys])
-    except (OSError, ValueError, TypeError, KeyError, http.client.HTTPException) as e:
-        raise ValueError('로컬 임베딩 실패. --category 를 직접 지정한다: %s' % e)
-    def score(key, vector):
-        similarity = sum(x*y for x, y in zip(q, vector))
-        text = task.lower()
-
-        def matches(word):
-            if word.lower() in text:
-                return True
-            # Allow spacing and object particles only between Korean keyword words.
-            if not re.fullmatch(r'[가-힣]+(?:\s+[가-힣]+)+', word):
-                return False
-            pattern = r'\s*(?:[을를]\s*)?'.join(word.split())
-            return re.search(pattern, text) is not None
-
-        lengths = [len(word) for word in cfg.get('keywords', {}).get(key, []) if matches(word)]
-        return similarity + (min(0.35, 0.17 + max(lengths) * 0.025) if lengths else 0)
-    ranked = sorted(((score(k, v), k) for k, v in zip(keys, vectors)), reverse=True)
-    if not ranked or ranked[0][0] < opt['threshold'] or (
-            len(ranked) > 1 and ranked[0][0] - ranked[1][0] < opt['margin']):
-        raise ValueError('분류 불확실. --category 를 직접 지정한다: ' +
-                         ', '.join('%s %.3f' % (k, s) for s, k in ranked[:3]))
-    return ranked[0][1]
-
-
 def skill_files(cfg, hub, management):
     home = Path.home()
     roots = [home / p / 'skills' for p in ('.claude', '.agents', '.codex')]
@@ -250,28 +181,12 @@ def graph_order(names, requires, weights):
     return [names[i] for i in sorted(range(len(names)), key=lambda i: -scores[i])]
 
 
-def plan(a, hub, management=False, *, preview=False):
+def plan(a, hub, management=False):
     path = location()
     cfg = load(path if path.exists() else Path(__file__).with_name('skill-profiles.json'))
     summary = getattr(a, 'task', None)
     if summary is not None and (not summary.strip() or len(summary) > 1000):
         raise ValueError('작업 요약은 1~1000자로 준다')
-    if summary and not (management or a.category or a.skill):
-        parts = lk_compound.decompose(summary)
-        if parts:
-            if not preview:
-                raise ValueError('복합 요청은 한 세션에 배정할 수 없다. lk skills explain --task "민감정보를 뺀 분류용 요약" 확인 후 '
-                                 '작업별 lk spawn --category <category> --task "개별 요약" 실행. 계획은 --read-only')
-
-            files = skill_files(cfg, hub, False)
-
-            def select(category, task):
-                child = SimpleNamespace(**vars(a))
-                child.category, child.task = category, task
-                return _profile(child, cfg, files.copy(), False)
-
-            conditional = group_defaults('document').get('conditional', {}) if parts[1] else {}
-            return lk_compound.build(summary, parts, select, conditional)
     return _profile(a, cfg, skill_files(cfg, hub, management), management)
 
 
@@ -284,24 +199,27 @@ def _profile(a, cfg, files, management):
     if management and any(getattr(a, k, None) for k in ('skill', 'category', 'task')):
         raise ValueError('관리 세션에 작업 스킬을 지정할 수 없다')
     deny = set(cfg.get('deny', [])) | {'humanizer'}
+    # A skill list without a group keeps the old individual rules.
+    individual = not management and bool(a.skill) and not a.category
     if management:
         category, names = 'management', cfg['management']
         if not names:
             raise ValueError('관리 스킬을 하나 이상 지정한다')
         required.update(names)
-    elif a.skill:
-        if a.category or a.task:
-            raise ValueError('--skill 은 --category, --task 와 함께 쓰지 않는다')
+    elif individual:
         category, names = 'individual', a.skill
         selection = 'skill'
     else:
-        category = a.category or (classify(cfg, a.task, getattr(a, 'cwd', None)) if a.task else None)
-        if category and category.startswith('@'):
-            category = category[1:]
+        if not a.category:
+            # A summary alone never chooses a group.
+            raise ValueError(('--task 만으로는 배정하지 않는다. ' if summary else '') +
+                             '--category 또는 --skill 을 지정한다. 카테고리: ' + ', '.join(cfg['categories']))
+        category = a.category[1:] if a.category.startswith('@') else a.category
         if category not in cfg['categories']:
-            raise ValueError('--category, --skill 또는 --task 필요. 카테고리: ' + ', '.join(cfg['categories']))
+            raise ValueError('알 수 없는 카테고리: %s. --category 또는 --skill 을 지정한다. 카테고리: %s'
+                             % (category, ', '.join(cfg['categories'])))
         item = cfg['categories'][category]
-        selection = 'category' if a.category else 'task'
+        selection = 'category+skill' if a.skill else 'category'
         bundle = 'hub-' + category
         if item.get('bundle'):
             path = files[bundle] = Path(item['bundle'])
@@ -311,6 +229,8 @@ def _profile(a, cfg, files, management):
                 preference = bundle
         policy = group_defaults(category)
         required.update(policy.get('required', []))
+        # Explicit skills join the group after its own selection, so they never change it.
+        required.update(a.skill)
         conditional = policy.get('conditional', {})
         triggers = policy.get('optional_triggers', {})
         hint = (summary or getattr(a, 'message', None) or '').casefold()
@@ -382,7 +302,7 @@ def _profile(a, cfg, files, management):
         for dep in reversed(chosen[start:]):
             if dep not in deny and dep in files and files[dep].is_file():
                 continue
-            if n in required or (not management and a.skill) or (n in fallback and dep != n):
+            if n in required or individual or (n in fallback and dep != n):
                 raise ValueError('미설치 또는 제외된 스킬: ' + dep)
             reason = '제외' if dep in deny else '미설치'
             missing_reasons[n] = reason if dep == n else f'선행 스킬 {dep} {reason}'
@@ -394,11 +314,11 @@ def _profile(a, cfg, files, management):
     if not management and preference not in chosen and all(n.startswith('hub-') for n in chosen):
         raise ValueError('사용할 수 있는 작업 스킬이 없다: ' + category)
     members = list(names) + chosen
-    if not management and not a.skill:
+    if not management and not individual:
         members += [n for n in item['skills'] + item.get('optional', []) if n in ('scene-video', 'hub-scene-video')]
     profile = defaults(a, category, members)
     ranking = 'declared'
-    if not management and not a.skill and len(chosen) > 1:
+    if not management and not individual and len(chosen) > 1:
         try:
             ordered = graph_order(chosen, requires, weights)
             chosen.clear()
@@ -420,7 +340,7 @@ def _profile(a, cfg, files, management):
             visit(n, set())
             if len(chosen) > 6:
                 del chosen[size:]
-        if len(chosen) > 6 or not chosen or a.skill:
+        if len(chosen) > 6 or not chosen or individual:
             raise ValueError('한 세션의 스킬은 선행 스킬 포함 6개까지 지정한다')
     skills = {n: str(files[n]) for n in chosen}
     if not management:
@@ -463,21 +383,22 @@ def prompt_parts(selection):
     output_rule = 'For large command or test outputs, review the summary and failing sections first.'
     rules, details = [], []
     if selection['category'] == 'management':
-        role = ('You are the management hub. Delegate execution via lk spawn --category NAME or --task SUMMARY. '
+        role = ('You are the management hub. Delegate execution via lk spawn --category NAME or --skill NAME. '
+                'Always choose the group yourself; --task alone is refused. '
+                'Add --skill to --category for extra skills on top of the group defaults. '
                 'Use only management skills. Never load worker skill instructions here. '
                 'Pass --model before any separator. Do not use passthrough flags. '
-                'Use lk skills explain --task with a sanitized routing summary preserving targets, order, '
-                'conditions and prohibitions. Omit secrets, personal data and private paths. '
+                'Preview with lk skills explain --category NAME --task and a sanitized routing summary '
+                'preserving targets, order, conditions and prohibitions. Omit secrets, personal data and private paths. '
                 'Give workers only their own task and verified inputs. Keep delivery details in the hub. '
                 'Prefer the same session for consecutive small edits to the same file within the same scope. '
                 'Use separate sessions when permissions or verification scope differ. '
-                'For kind=compound, check hub.checks (prior context, targets, folders and permissions). '
-                'Spawn each ready task separately using its category, task, engine and scope. '
+                'Split a request with several tasks yourself after checking prior context, targets, folders '
+                'and permissions. Spawn each ready task separately with its own category, task, engine and scope. '
                 'Parallelize independent tasks in isolated workspaces. Pass --read-only for plans. '
-                'Verify each depends_on result before handing it to the dependent worker. '
-                'Only the hub may perform hub.deliveries after verifying each document and authorization. '
-                'Never deliver if prohibited or hub.deliveries is empty. '
-                'Confirm each destination and report links or blockers. '
+                'Verify each prerequisite result before handing it to the dependent worker. '
+                'Only the hub may deliver documents, after verifying each document and authorization. '
+                'Never deliver if prohibited. Confirm each destination and report links or blockers. '
                 'Read hub-sessions first. For Codex use lk spawn --message, lk wait and lk send directly. '
                 'Never use Paseo for Codex. Korean document prose may use --engine antigravity.')
     else:
@@ -563,10 +484,5 @@ def doctor(hub):
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5).returncode == 0
         except (OSError, subprocess.TimeoutExpired):
             checks['codex_login'] = None
-    try:
-        embed(cfg['embedding'], ['lanekeeper'])
-        checks['embedding'] = True
-    except (OSError, ValueError, TypeError, KeyError, http.client.HTTPException):
-        checks['embedding'] = False
     print(json.dumps(checks, ensure_ascii=False, indent=2))
     return 0

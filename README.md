@@ -71,18 +71,18 @@ In either case, run `lk skills explain --category document --task "문장 교정
 
 ### Preview a selection
 
-To delegate in plain language, run `lk hub --engine codex` in the same terminal. For a Claude hub, use `lk hub`. Both hubs receive only management skills. When starting a worker, select a group, name a skill or describe the task. Use `lk skills explain` to preview the execution mode, model and skill paths before starting a session.
+To delegate in plain language, run `lk hub --engine codex` in the same terminal. For a Claude hub, use `lk hub`. Both hubs receive only management skills. When starting a worker, select a group with `--category`, name skills with `--skill`, or combine both. Use `lk skills explain` to preview the execution mode, model and skill paths before starting a session.
 
 ```sh
 lk skills explain --category document --engine antigravity
 lk skills explain --category document --task "PPTX"
+lk skills explain --category web-design --skill chan-humanizer
 lk skills route --skill officecli
-lk skills route --task "Edit the wording of a proposal"
 ```
 
-Pass a short summary without sensitive details to `--task`. LaneKeeper selects the `execution_mode` automatically. For a compound request, preview the plan with `lk skills explain` and assign each task separately. The preview starts no workers. Pass the actual Codex assignment with `--message`.
+Pass a short summary without sensitive details to `--task` along with `--category` or `--skill`. LaneKeeper uses it to add conditional skills and to select the `execution_mode`. `--task` never chooses a group: without `--category` or `--skill` the request is refused with the list of groups. When a request contains several tasks, the hub splits it and assigns each task separately. The preview starts no workers. Pass the actual Codex assignment with `--message`.
 
-`--category` and `--skill` work without an embedding server. For automatic selection, LaneKeeper sends the summary and group descriptions to a local embedding server only if its rules cannot split or classify the request. The default is `bge-m3-ko` at `127.0.0.1:8765`. If the result is ambiguous, specify a category.
+`--skill` with `--category` adds the named skills to the group's defaults. The session keeps the group's engine, model and effort unless you pass `--model` or `--effort`. `--skill` without `--category` selects only the named skills. Routing needs no embedding server. LaneKeeper ignores an `embedding` entry left in `skill-profiles.json`.
 
 | Group | Default engine | What the worker does |
 |---|---|---|
@@ -452,7 +452,7 @@ On Windows use `py -3` in place of `python3`. The hook tests run under the same 
 
 ### Check skill selection against the GitHub catalog
 
-Run this in Bash from the repository root with `bge-m3-ko` listening on `127.0.0.1:8765`. The subshell uses a temporary `HOME` for both the GitHub catalog and the check.
+Run this in Bash from the repository root. The subshell uses a temporary `HOME` for both the GitHub catalog and the check.
 
 ```sh
 (
@@ -466,7 +466,7 @@ Run this in Bash from the repository root with `bge-m3-ko` listening on `127.0.0
 )
 ```
 
-The script checks 100 requests across 16 groups. It checks the selected group, engine and skills, then compares the paths and bundle text in the prompt with the catalog files. It starts no workers and runs no external skill tools. Open the JSON file at the printed path to inspect `failed_ids` and each case's `errors`.
+The script checks 100 requests across 16 groups. Each case passes its expected group with `--category` and the request as `--task`. It checks the selected group, engine and skills, then compares the paths and bundle text in the prompt with the catalog files. It starts no workers and runs no external skill tools. Open the JSON file at the printed path to inspect `failed_ids` and each case's `errors`.
 
 ## License and credits
 

@@ -2,12 +2,11 @@
 
 ## Unreleased
 
-### Fixed
-
-- The lane write guard did not run at all for anyone who had not set `lane_message_hub_only`. `hooks/hooks.json` passed `${user_config.lane_message_hub_only}` as an argument, and Claude Code (seen in 2.1.353) skips a hook that substitutes an unset optional option instead of using its `default`, reporting only a non-blocking error. Lane rules, hub folder protection, `--scope` and `--read-only` were all off. The hook now reads the option only from `CLAUDE_PLUGIN_OPTION_LANE_MESSAGE_HUB_ONLY`, and a test fails when `hooks.json` substitutes an option that is not `required`.
-
-### Added
-
+- `--task` no longer selects a group. `lk spawn` and `lk skills explain` refuse `--task` without `--category` or `--skill` and list the available groups. Callers that relied on automatic selection must pass `--category`.
+- Remove the local embedding classifier and the compound request split (`kind=compound`, `execution_mode` `orchestrated`). The hub splits requests with several tasks and chooses each group. `lk doctor` no longer checks the embedding server, and an `embedding` entry left in `skill-profiles.json` is ignored.
+- Combine `--skill` with `--category` to add required skills to the group's defaults. The group's engine, model and effort still apply unless `--model` or `--effort` is given. `--skill` without `--category` still selects only the named skills and now also accepts `--task`.
+- `lk skills route --cwd` is still accepted but no longer affects the selection. `tests/check_skill_catalog.py` now passes the expected group with `--category` for all 100 requests.
+- Fix the lane write guard not running at all for anyone who had not set `lane_message_hub_only`. `hooks/hooks.json` passed `${user_config.lane_message_hub_only}` as an argument, and Claude Code (seen in 2.1.353) skips a hook that substitutes an unset optional option instead of using its `default`, reporting only a non-blocking error. Lane rules, hub folder protection, `--scope` and `--read-only` were all off. The hook now reads the option only from `CLAUDE_PLUGIN_OPTION_LANE_MESSAGE_HUB_ONLY`, and a test fails when `hooks.json` substitutes an option that is not `required`.
 - The lane write guard records each check in `.lanekeeper/lane_guard.json` in the hub folder (`at`, `session`, `tool`). `lk doctor` (on stderr) and the dashboard (a banner above the session list) warn when a Claude task session is in a turn and the record is missing or older than 30 minutes. Set `LANEKEEPER_GUARD_STALE_MINUTES` to change the limit.
 
 ## 0.11.2 (2026-12-16)
