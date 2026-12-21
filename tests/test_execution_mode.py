@@ -24,7 +24,6 @@ def hub(tmp_path, monkeypatch):
     monkeypatch.setenv('HOME', str(tmp_path))
     monkeypatch.setenv('USERPROFILE', str(tmp_path))
     monkeypatch.delenv('LANEKEEPER_ROUTED_HUB', raising=False)
-    monkeypatch.setattr(sk, 'embed', lambda *args: pytest.fail('Unexpected embedding request'))
     for name in ['hub-development', 'hub-document', 'codebase-memory', 'git-message',
                  'chan-humanizer', 'officecli', 'prerequisite']:
         path = tmp_path / '.claude/skills' / name / 'SKILL.md'
@@ -35,7 +34,7 @@ def hub(tmp_path, monkeypatch):
 
 def plan(hub, category='development', task=None, message=None, engine=None):
     args = SimpleNamespace(category=category, skill=[], task=task, message=message, engine=engine)
-    return sk.plan(args, hub, preview=True)
+    return sk.plan(args, hub)
 
 
 @pytest.mark.parametrize('category,text,mode', [
@@ -62,11 +61,9 @@ def test_local_mode(hub, category, text, mode):
     assert 'Execution mode: ' + mode in sk.prompt(profile)
 
 
-def test_assignment_is_local_and_summary_cannot_supply_missing_code(hub, monkeypatch):
-    seen = []
-    monkeypatch.setattr(sk, 'classify', lambda cfg, task, cwd: seen.append(task) or 'development')
-    profile = plan(hub, None, '파이썬 질문', CODE)
-    assert seen == ['파이썬 질문'] and profile['execution_mode'] == 'direct'
+def test_assignment_is_local_and_summary_cannot_supply_missing_code(hub):
+    profile = plan(hub, 'development', '파이썬 질문', CODE)
+    assert profile['execution_mode'] == 'direct'
     assert plan(hub, task=CODE, message='오류 원인 확인')['execution_mode'] == 'standard'
     assert plan(hub, task='저장소 수정', message=CODE)['execution_mode'] == 'standard'
 
@@ -118,21 +115,13 @@ def test_required_skills_prerequisites_and_engine(hub):
         plan(hub, 'document', message=DOC)
 
 
-def test_individual_management_and_compound(hub):
+def test_individual_and_management(hub):
     args = SimpleNamespace(category=None, skill=['codebase-memory'], task=None)
     profile = sk.plan(args, hub)
     assert list(profile['skills']) == args.skill and profile['execution_mode'] == 'standard'
     management = sk.plan(None, hub, management=True)
     assert 'execution_mode' not in management and 'inline_bundles' not in management
     assert 'Execution mode' not in sk.prompt(management) and 'hub-sessions' in sk.prompt(management)
-    args.skill, args.task = [], '인증 서비스 수정 후 결제 모듈 조사'
-    result = sk.plan(args, hub, preview=True)
-    assert result['execution_mode'] == 'orchestrated' and BODY not in json.dumps(result)
-    first, second = result['tasks']
-    assert first['execution_mode'] == second['execution_mode'] == 'standard'
-    assert second['depends_on'] == [first['id']] and second['read_only']
-    with pytest.raises(ValueError, match='복합 요청'):
-        sk.plan(args, hub)
 
 
 @pytest.mark.parametrize('engine', ['claude', 'codex'])

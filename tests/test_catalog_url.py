@@ -12,6 +12,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 import lk  # noqa: E402
+import lk_catalog  # noqa: E402
 import lk_skills as sk  # noqa: E402
 
 URL = 'https://github.com/example/sample-hub.git'
@@ -84,7 +85,7 @@ def remote(tmp_path, monkeypatch):
         (output / 'tool/SKILL.md').write_text('external')
         return output
 
-    monkeypatch.setattr(sk.http.client, 'HTTPSConnection', Connection)
+    monkeypatch.setattr(lk_catalog.http.client, 'HTTPSConnection', Connection)
     monkeypatch.setattr(subprocess, 'Popen', lambda *a, **kw: pytest.fail('unexpected subprocess'))
     monkeypatch.setitem(sys.modules, 'lk_capabilities', SimpleNamespace(install=install))
     return state

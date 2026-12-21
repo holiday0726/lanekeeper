@@ -93,5 +93,6 @@ def test_hub_session_guidance():
     assert 'same session' in prompt and 'same file' in prompt and 'same scope' in prompt
     assert 'separate sessions' in prompt and 'permissions or verification scope' in prompt
     assert 'summary' in prompt and 'failing sections' in prompt
-    assert 'kind=compound' in prompt and 'hub.deliveries' in prompt
-    assert prompt.index('hub.deliveries') < prompt.index('관리 지침') < prompt.index('/hub/SKILL.md')
+    assert '--task alone is refused' in prompt and '--category NAME --task' in prompt
+    assert 'kind=compound' not in prompt and 'hub.deliveries' not in prompt
+    assert prompt.index('Only the hub may deliver') < prompt.index('관리 지침') < prompt.index('/hub/SKILL.md')

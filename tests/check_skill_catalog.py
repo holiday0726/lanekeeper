@@ -1,8 +1,9 @@
 """Check real LaneKeeper routing without launching a worker.
 
 Use a temporary HOME with a catalog already initialized by lk skills init.
-Keep that HOME set when running this script. Automatic cases use the same
-loopback embedding service as lk skills explain. No catalog is installed here.
+Keep that HOME set when running this script. Every case passes its expected
+group with --category and its request as --task, as lk skills explain does.
+No catalog is installed here.
 """
 import argparse
 import hashlib
@@ -104,20 +105,17 @@ def check_file(name, source, roots, paths, metadata, inline, prompt):
 
 
 def check_case(row, hub, roots):
-    auto = row['id'] <= 80
-    args = SimpleNamespace(task=row['task'], skill=[], category=None if auto else row['category'])
+    # Groups are always explicit. A summary alone is refused.
+    args = SimpleNamespace(task=row['task'], skill=[], category=row['category'])
     errors = []
-    result = dict(id=row['id'], mode='auto' if auto else 'explicit', expected=row,
-                  errors=errors, files={})
+    result = dict(id=row['id'], expected=row, errors=errors, files={})
     try:
-        plan = lk_skills.plan(args, hub, preview=True)
-        if plan.get('kind') == 'compound':
-            raise ValueError('expected a single group, got a compound plan')
+        plan = lk_skills.plan(args, hub)
         skills = plan['skills']
         result['actual'] = {key: plan[key] for key in
                             ('category', 'engine', 'selection', 'skills', 'missing', 'inline_bundles')}
         for key, expected in [('category', row['category']), ('engine', row['engine']),
-                              ('selection', 'task' if auto else 'category')]:
+                              ('selection', 'category')]:
             if plan[key] != expected:
                 errors.append(f'{key} expected {expected}, got {plan[key]}')
         required = set(row['skills']) | {'hub-' + row['category']}
@@ -151,7 +149,7 @@ def check_case(row, hub, roots):
             result['files'][name] = item
             errors.extend(f'{name}: {error}' for error in item['errors'])
     except Exception as exc:
-        # A failed classification must not suppress diagnostics for later cases.
+        # A failed selection must not suppress diagnostics for later cases.
         errors.append(f'{type(exc).__name__}: {exc}')
     result['ok'] = not errors
     return result
