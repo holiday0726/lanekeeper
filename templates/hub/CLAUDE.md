@@ -15,7 +15,7 @@
 | `lanes.json` | 레인별 소유 경로(`lanes`) | 사람이 정한다. 허브는 사용자 확인 뒤에만 |
 | `decisions.json` | 사용자 결정 목록 | 허브만 |
 | `dev-occupancy.json` | 공유 dev 환경을 지금 누가 쓰는지와 예정된 재기동 | 허브만 |
-| `.lanekeeper/` | `lk` 가 쓰는 기록: `tasks/<T>.json`(띄울 때 받은 `--verify`, `--scope`, `--read-only`), `closed.jsonl`(닫을 때 토큰, 소요 시간, 재지시 수, 검증 여부) | `lk` 만. 손으로 고치지 않는다 |
+| `.lanekeeper/` | `lk` 가 쓰는 기록: `tasks/<T>.json`(띄울 때 받은 `--verify`, `--scope`, `--read-only`), `closed.jsonl`(닫을 때 토큰, 소요 시간, 재지시 수, 검증 여부). 레인 쓰기 보호 훅이 판정마다 고쳐 쓰는 `lane_guard.json`(마지막 실행 시각. 없거나 오래되면 `lk doctor` 와 대시보드가 경고한다) | `lk` 와 레인 쓰기 보호 훅만. 손으로 고치지 않는다 |
 
 - 이 폴더에서 세션을 열거나 이어 열면 lanekeeper 플러그인의 SessionStart 훅이 대시보드(기본 http://127.0.0.1:4990)를 확인해 꺼져 있으면 띄운다. 플러그인 설정 `orca` 가 켜져 있고 `orca` 명령이 있으면 Orca 브라우저 탭으로도 연다.
 - 대시보드는 위 표의 `agents.json`, `lanes.json`, `decisions.json`, `STATUS.md`, `dev-occupancy.json` 을 읽기만 한다. 일회성 세션 목록은 `claude agents --json` 과 세션 이름에서 만든다.
