@@ -42,7 +42,7 @@ def group(home, category='sample', *, defaults='base', optional='없음', requir
 def plan(home, task=None, *, category='sample', message=None, skill=None):
     args = SimpleNamespace(category=None if skill else category, task=task, message=message,
                            skill=[skill] if skill else [])
-    return sk.plan(args, home, preview=True)
+    return sk.plan(args, home)
 
 
 def test_install_remove_and_replace_trigger_only_skill(home):

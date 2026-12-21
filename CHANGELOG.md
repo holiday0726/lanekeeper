@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- `--task` no longer selects a group. `lk spawn` and `lk skills explain` refuse `--task` without `--category` or `--skill` and list the available groups. Callers that relied on automatic selection must pass `--category`.
+- Remove the local embedding classifier and the compound request split (`kind=compound`, `execution_mode` `orchestrated`). The hub splits requests with several tasks and chooses each group. `lk doctor` no longer checks the embedding server, and an `embedding` entry left in `skill-profiles.json` is ignored.
+- Combine `--skill` with `--category` to add required skills to the group's defaults. The group's engine, model and effort still apply unless `--model` or `--effort` is given. `--skill` without `--category` still selects only the named skills and now also accepts `--task`.
+- `lk skills route --cwd` is still accepted but no longer affects the selection. `tests/check_skill_catalog.py` now passes the expected group with `--category` for all 100 requests.
+
 ## 0.11.2 (2026-12-16)
 
 - Put common worker instructions first in a fixed order. In direct Codex sessions, shorten repeated instructions only after verifying the previous turn in the same thread and checking that settings and skills still match.

@@ -25,7 +25,7 @@
 
 ## 허브가 하는 일
 
-민감정보와 실제 경로를 빼고 대상·순서·조건·금지 사항을 유지한 `lk skills explain --task "분류용 요약"`으로 먼저 확인한다. `kind=compound`이면 COORDINATION.md의 “복합 요청 배정과 전달”을 따른다. 문맥과 폴더 권한을 확인하고 독립 항목별로 병렬 spawn한다. 계획은 `--read-only`로 열고 `depends_on` 검증 후 결과를 인계한다. 전송이 허용된 `hub.deliveries` 항목만 허브가 문서 검수 후 대상별로 전달하고 확인한다.
+작업마다 묶음은 허브가 정한다. `--task`만 주면 배정되지 않는다. 민감정보와 실제 경로를 빼고 대상·순서·조건·금지 사항을 유지한 요약으로 `lk skills explain --category <묶음> --task "요약"`을 먼저 확인한다. 묶음 기본 스킬에 더할 스킬은 `--skill`로 붙인다. 여러 작업이 섞인 요청은 COORDINATION.md의 “여러 작업 배정과 전달”을 따른다. 문맥과 폴더 권한을 확인하고 독립 작업별로 병렬 spawn한다. 계획은 `--read-only`로 열고 선행 결과를 검증한 뒤 인계한다. 전송이 허용된 문서만 허브가 검수한 뒤 대상별로 전달하고 확인한다.
 
 1. 상황 파악: `STATUS.md` 를 먼저 읽는다. 허브 기억보다 이 파일을 믿는다. 세션 상태는 `claude agents --json --all`(state, status)과 `ListAgents` 로, 작업 상태는 각 저장소 `git status` 로 본다. `~/.claude/jobs` 아래 파일은 직접 파싱하지 않는다.
 2. 배정: 작업 하나에 레인 하나, 작업 공간 하나. 배정과 보고 형식은 `COORDINATION.md` "배정과 보고" 를 따른다. 배정서는 머리말 두 문장("SCOPE 를 벗어나지 마라.", "막혔으면 막혔다고 말하고, 끝났다고 보고하지 마라.")과 다섯 칸(TASK, DELIVERABLE, SCOPE, VERIFY, STOP WHEN)을 고정으로 쓰고 칸을 비우지 않는다(없으면 "없음").

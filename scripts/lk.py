@@ -2,14 +2,14 @@
 """lk: 작업 세션을 띄우고 닫는다. 허브와 슈퍼바이저가 claude --bg, claude rm 대신 쓴다(설정 예시가 그 둘을 deny 한다).
 
   lk skills init [--catalog <Skills Hub>]
-  lk skills route --task <요약> | --category <분류> | --skill <이름> | --management
+  lk skills route (--category <분류> | --skill <이름>) [--skill <이름>]... [--task <요약>] | --management
   lk hub [--engine claude|codex] [--hub <허브>]
   lk send <이름 또는 id> <배정문 또는 ->
   lk status|wait|recover <이름 또는 id>
   lk doctor|list|usage
   lk skills sync [--catalog <Skills Hub>]
   lk spawn --name task-T<YYYYMMDD>-<NN>-<주제> --cwd <저장소> [--engine claude|codex|antigravity] [--model <id>]
-           [--category <분류> | --skill <이름> | --task <요약>] [--effort high] [--verify "<명령>"]... [--scope <경로>]... [--read-only] [--hub <허브>]
+           [--category <분류>] [--skill <이름>]... [--task <요약>] [--effort high] [--verify "<명령>"]... [--scope <경로>]... [--read-only] [--hub <허브>]
            [-- <claude 나 paseo run 인자>...]
   lk spawn --resident <agents.json resident 이름> [--cwd <폴더>] [--effort high] [--hub <허브>] [-- <claude 인자>...]
   lk verify <T-YYYYMMDD-NN 또는 작업 세션 이름> [--session <이름 또는 id>] [--verbose] [--hub <허브>]
@@ -1326,7 +1326,7 @@ def main(argv=None, claude=run_claude, paseo=None):
             if a.action in ('init', 'sync'):
                 lk_skills.init(a.catalog, sync=a.action == 'sync')
             else:
-                print(json.dumps(lk_skills.plan(a, need_hub(a), a.management, preview=True), ensure_ascii=False, indent=2))
+                print(json.dumps(lk_skills.plan(a, need_hub(a), a.management), ensure_ascii=False, indent=2))
             return 0
         if a.cmd == 'verify':
             return verify(a, claude)
