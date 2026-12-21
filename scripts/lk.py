@@ -93,7 +93,7 @@ from datetime import datetime, timezone
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, 'hooks'))
 sys.path.insert(0, os.path.join(ROOT, 'dashboard'))
-from hubpath import native, task_name  # noqa: E402
+from hubpath import guard_warning, native, task_name  # noqa: E402
 import lk_skills
 import lk_codex
 import server  # noqa: E402  claude_tokens, transcript_path, claude_scan, merge_messages, BG_OUT
@@ -1231,9 +1231,21 @@ def close(a, claude, paseo):
     return 0
 
 
+def guard_check(hub, claude):
+    """차례 중인 Claude 작업 세션이 있는데 lane_guard 기록이 없거나 오래됐으면 stderr 로 경고한다. stdout 의 JSON 은 그대로다."""
+    try:
+        why = guard_warning(hub, agents(claude))
+    except Fail as e:
+        why = '%s. 그래서 lane_guard 기록은 보지 못했다' % e
+    if why:
+        print('lk: 경고: ' + why, file=sys.stderr)
+
+
 def overview(action, hub, claude, paseo):
     if action == 'doctor':
-        return lk_skills.doctor(hub)
+        code = lk_skills.doctor(hub)
+        guard_check(hub, claude)
+        return code
     if action == 'usage':
         history = os.path.join(hub, STATE, 'closed.jsonl')
         records = []

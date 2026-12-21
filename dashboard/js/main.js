@@ -18,7 +18,7 @@ function renderPage() {
 }
 
 async function pollAgents() {
-  try { agents = (await getJSON('/api/agents')).agents; error = ''; checkBlocked(); renderUsage() }   // usage bar carries the token total
+  try { const d = await getJSON('/api/agents'); agents = d.agents; guardWarn = d.guard || ''; error = ''; checkBlocked(); renderUsage() }   // usage bar carries the token total
   catch (err) { error = err.message }
   if (cur) { cur.agent = agents.find(a => a.sessionId === cur.sid); renderTop(); renderDetailHead() }
   else { renderTop(); if (page === 'agents') renderList(); else if (page === 'flow') put(tokBox, tokenBars()) }

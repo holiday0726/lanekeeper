@@ -73,6 +73,7 @@ let doneOpen = false
 try { doneOpen = localStorage.getItem('doneOpen') === '1' } catch (e) {}
 
 let agents = [], error = '', cur = null, page = 'agents'
+let guardWarn = ''   // /api/agents guard: lane_guard 훅 기록이 없거나 오래됐다는 경고
 
 async function getJSON(url) {
   const r = await fetch(url)

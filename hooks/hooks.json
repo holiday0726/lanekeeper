@@ -24,8 +24,7 @@
             "type": "command",
             "command": "${user_config.python}",
             "args": [
-              "${CLAUDE_PLUGIN_ROOT}/hooks/lane_guard.py",
-              "${user_config.lane_message_hub_only}"
+              "${CLAUDE_PLUGIN_ROOT}/hooks/lane_guard.py"
             ],
             "timeout": 10
           }

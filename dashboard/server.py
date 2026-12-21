@@ -29,7 +29,7 @@ HOST, PORT = '127.0.0.1', int(os.environ.get('PORT', 4990))
 TOKEN = os.environ.get('LANEKEEPER_TOKEN', '')   # optional; empty means no token check
 ROOT = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(ROOT, '..', 'hooks'))   # the lane rules the write guard uses
-from hubpath import inside, norm, task_name  # noqa: E402
+from hubpath import guard_warning, inside, norm, task_name  # noqa: E402
 from lane_guard import HUB as HUB_LANE, lane_name, lane_roots, owner, read_lanes  # noqa: E402
 
 
@@ -596,6 +596,15 @@ def agents():
         rows = arrange(rows)
         _cache.update(at=time.time(), agents=rows)
         return rows
+
+
+def guard(rows, hub=HUB):
+    """차례 중인 Claude 작업 세션이 있는데 lane_guard 기록이 없거나 오래됐으면 경고 문장, 아니면 None. 탈이 나도 목록은 낸다."""
+    try:
+        return guard_warning(hub, rows)
+    except Exception as e:
+        print('guard:', e, flush=True)
+        return None
 
 
 def load_decisions(path=DECISIONS):
@@ -1225,7 +1234,8 @@ class Handler(BaseHTTPRequestHandler):
                 with open(os.path.join(ROOT, name), 'rb') as f:
                     return self.send(200, f.read(), ctype)
             if url.path == '/api/agents':
-                return self.send(200, {'now': int(time.time() * 1000), 'agents': agents()})
+                rows = agents()
+                return self.send(200, {'now': int(time.time() * 1000), 'agents': rows, 'guard': guard(rows)})
             if url.path == '/api/usage':
                 return self.send(200, usage())
             if url.path == '/api/decisions':

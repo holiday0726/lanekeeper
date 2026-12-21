@@ -336,10 +336,12 @@ def test_message_hub_only():
     assert not check(M('api-main', r'C:\p\web'), HUBN, nt=True, roster=r), '설정이 꺼져 있으면 막지 않는다'
 
 
-def run(tmp, inp, project, *args, hub_dir=None):
+def run(tmp, inp, project, *args, hub_dir=None, hub_only=None):
     env = dict(os.environ, CLAUDE_PLUGIN_OPTION_HUB_DIR=str(tmp / 'hub') if hub_dir is None else hub_dir,
                CLAUDE_PROJECT_DIR=str(project), PYTHONIOENCODING='cp949')
     env.pop('CLAUDE_PLUGIN_OPTION_LANE_MESSAGE_HUB_ONLY', None)
+    if hub_only is not None:
+        env['CLAUDE_PLUGIN_OPTION_LANE_MESSAGE_HUB_ONLY'] = hub_only
     payload = json.dumps(inp, ensure_ascii=False).encode('utf-8')   # Claude Code 는 UTF-8 로 보낸다
     r = subprocess.run([sys.executable, os.path.join(HOOKS, 'lane_guard.py'), *args], input=payload, env=env,
                        capture_output=True)
@@ -499,3 +501,33 @@ def test_hub_lane_case_insensitive():
     assert not check(M('Boss [3fa9c1]', r'C:\p\web'), HUBN, **on)
     assert check(M('WF1', r'C:\p\web'), HUBN, **on)
     assert ('c:/p/h2', 'HUB') in lane_roots(HUBN, {'hub': [r'C:\p\h2']}, nt=True), 'lanes.json 의 hub 키도 HUB 레인'
+
+
+# T-20261221-03: Claude Code(2.1.353 에서 확인)는 사용자가 설정하지 않은 선택 옵션의 ${user_config.X} 를 plugin.json 의
+# default 로 채우지 않고 훅 실행을 통째로 건너뛴다(hook_non_blocking_error "Plugin option ... isn't set"). 오류가 차단이
+# 아니라 명령은 그대로 지나가고, 레인 보호, 허브 폴더 보호, --scope, --read-only 가 모두 꺼진다.
+def test_hooks_json_substitutes_only_required_options():
+    import re
+    root = os.path.join(HOOKS, '..')
+    with open(os.path.join(HOOKS, 'hooks.json'), encoding='utf-8') as f:
+        hooks = f.read()
+    with open(os.path.join(root, '.claude-plugin', 'plugin.json'), encoding='utf-8') as f:
+        conf = json.load(f)['userConfig']
+    used = set(re.findall(r'\$\{user_config\.([^}]*)\}', hooks))
+    assert 'python' in used, '훅은 user_config.python 으로 돈다'
+    unknown = sorted(used - set(conf))
+    assert not unknown, 'plugin.json userConfig 에 없는 옵션: %s' % unknown
+    optional = sorted(k for k in used if conf[k].get('required') is not True)
+    assert not optional, ('hooks.json 이 required 가 아닌 옵션 %s 를 ${user_config.X} 로 치환한다. 설정하지 않은 사용자에게는 '
+                          '훅이 아예 돌지 않는다. 훅 안에서 CLAUDE_PLUGIN_OPTION_<KEY> 환경 변수로 읽는다' % optional)
+
+
+def test_message_hub_only_from_env(tmp_path):
+    """hooks.json 이 인자를 넘기지 않아도 CLAUDE_PLUGIN_OPTION_LANE_MESSAGE_HUB_ONLY 로 같은 동작이다."""
+    hub, web = tmp_path / 'hub', tmp_path / 'web'
+    for d in (hub, web):
+        d.mkdir()
+    (hub / 'agents.json').write_text(json.dumps({'resident': {'hub': {'lane': 'HUB'}}}), encoding='utf-8')
+    for val, want in (('true', 2), ('True', 2), ('1', 2), ('false', 0), ('', 0), (None, 0)):
+        assert run(tmp_path, M('someone', str(web)), web, hub_only=val)[0] == want, val
+        assert run(tmp_path, M('hub', str(web)), web, hub_only=val) == (0, ''), '허브에게는 보낸다'
