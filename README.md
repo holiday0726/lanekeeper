@@ -4,7 +4,7 @@ English | [한국어](README.ko.md)
 
 LaneKeeper lets one hub delegate work to Claude Code and Codex. Ask the hub to edit a DOCX proposal and check its tables, for example, and it can start a Codex session with the `document` group. Only that session receives the paths to `chan-humanizer` and `officecli`.
 
-[Update to 0.12.0](#updating) | [Start with Codex](#start-with-codex) | [Choose skills](#choose-skills-for-a-session) | [Install the Claude Code plugin](#quick-start) | [Dashboard](#dashboard)
+[Update to 0.12.1](#updating) | [Start with Codex](#start-with-codex) | [Choose skills](#choose-skills-for-a-session) | [Install the Claude Code plugin](#quick-start) | [Dashboard](#dashboard)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/en/architecture-dark.png">
