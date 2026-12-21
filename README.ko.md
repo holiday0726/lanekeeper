@@ -4,7 +4,7 @@
 
 LaneKeeper는 한 허브에서 Claude Code와 Codex에 일을 나눠 맡기는 도구입니다. 예를 들어 허브에 “제안서 DOCX의 문장을 다듬고 표도 확인해 줘”라고 요청하면, 허브가 `document` 묶음으로 Codex를 엽니다. 이때 문서 작업에 필요한 `chan-humanizer`와 `officecli`는 작업 세션에만 안내합니다.
 
-[0.12.0 업데이트](#업데이트) | [Codex로 시작하기](#codex로-시작하기) | [스킬 고르기](#세션별-스킬-배정) | [Claude Code 플러그인 설치](#빠른-시작) | [대시보드](#대시보드)
+[0.12.1 업데이트](#업데이트) | [Codex로 시작하기](#codex로-시작하기) | [스킬 고르기](#세션별-스킬-배정) | [Claude Code 플러그인 설치](#빠른-시작) | [대시보드](#대시보드)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/ko/architecture-dark.png">

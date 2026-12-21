@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.12.1 (2026-12-21)
+
+`--scope` sessions may write to their own memory, plan and temp folders, and git writes that take paths are held to the scope path by path.
+
+A running session keeps the lane write guard of the plugin version it started with, so reopen running sessions (hub and workers) after the update to apply this version ([Updating](https://github.com/holiday0726/lanekeeper/blob/main/README.md#updating), [한국어](https://github.com/holiday0726/lanekeeper/blob/main/README.ko.md#업데이트)). One change can block commands that passed before: a session whose `--scope` is a subfolder can no longer run `git checkout -- .` or `git restore .` from the repository root, because `.` now means the whole repository instead of passing as a repository-wide git write. Run them from inside the scope folder or name the paths. The same holds for `git apply`, which is judged by the folder it runs in.
 
 - `--scope` sessions may write outside the scope to Claude memory (`~/.claude/projects/*/memory/`), plan files (`~/.claude/plans/`) and their own temp folders: the `claude --bg` job folder `~/.claude/jobs/<id>/tmp/` and the per-session folder `<CLAUDE_CODE_TMPDIR or system temp>/claude-<uid>/<project>/<sessionId>/`. The rest of `/tmp`, other sessions' temp folders and the rest of `~/.claude` stay blocked, and `--read-only` still blocks all of them.
 - `--scope` now holds git writes that take paths. The guard compares the paths after `--` in `git checkout`, the path arguments of `git rm` and `git restore`, and the folder `git apply` runs in. Git writes without paths (`commit`, `push`, branch `checkout`) are still checked per repository. Unknown paths, such as a variable, `:/` pathspec magic or `--pathspec-from-file`, also fall back to the per-repository check.
