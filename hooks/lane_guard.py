@@ -348,10 +348,11 @@ def git_paths(args):
 
     checkout 은 -- 뒤만 경로다(-- 가 없으면 브랜치와 가를 수 없다). apply 의 인자는 읽는 패치 파일이고, 저장소 하위 폴더에서
     부르면 그 폴더 밖 경로는 건너뛰니 부른 폴더가 대상이다. 변수나 명령 치환으로 시작하는 경로, pathspec magic(:/, :(top)),
-    --pathspec-from-file 은 어디인지 모르니 None 이고, 그때는 예전처럼 저장소 단위로 본다.
+    --pathspec-from-file 은 어디인지 모르니 None 이고, 그때는 예전처럼 저장소 단위로 본다. --work-tree, --git-dir 를 주면 경로가
+    다른 작업 트리 기준이라 None 이다(저장소 단위로 그 작업 트리를 본다).
     """
-    c, _, _, i = git_prefix(args)
-    if i >= len(args) or git_reads(args[i], args[i + 1:]):
+    c, tree, gitdir, i = git_prefix(args)
+    if tree or gitdir or i >= len(args) or git_reads(args[i], args[i + 1:]):
         return None
     sub, rest = args[i], args[i + 1:]
     if sub == 'apply':

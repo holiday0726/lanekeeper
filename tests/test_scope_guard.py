@@ -304,6 +304,10 @@ NT_GIT_CASES = [
     ('pathspec magic 은 저장소 단위', False, B('git rm :/docs/a.md', WEB)),
     ('pathspec 파일은 저장소 단위', False, B('git restore --pathspec-from-file=list.txt', WEB)),
     ('범위 밖 저장소 git rm', True, B('git -C /c/p/api rm $X', WEB)),
+    ('--work-tree= 는 저장소 단위', True, B('cd src && git --work-tree=/c/p/api --git-dir=/c/p/api/.git checkout -- .', WEB)),
+    ('--work-tree 값 따로', True, B('cd src && git --work-tree /c/p/api restore a.py', WEB)),
+    ('--git-dir 만', True, B('cd src && git --git-dir /c/p/api/.git rm a.py', WEB)),
+    ('기록 없는 세션의 git rm', False, B('git rm docs/a.md', WEB), {}),
     ('읽기 전용 범위 안 git restore', True, B('git restore src/a.py', WEB), READ_ONLY),
 ]
 
