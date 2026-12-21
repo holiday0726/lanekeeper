@@ -199,3 +199,147 @@ def test_git_clone_option_values_are_not_the_folder():
     ok = lambda cmd: not check(B(cmd, WEB), HUBN, nt=True, roster={}, lanes=NO_LANES, session=SCOPED)  # noqa: E731
     assert ok('cd src && git clone -b main https://x/y.git')
     assert not ok('git clone -b main https://x/y.git docs/y')
+
+
+# 범위 밖 예외(D-20261215-02): 세션 전용 임시 폴더, Claude 메모리, 계획 파일
+OTHER_SID = 'eeee0000-1111-4222-8333-444455556666'
+
+
+@pytest.fixture
+def claude_home(tmp_path, monkeypatch):
+    """HOME 과 Claude 임시 루트(CLAUDE_CODE_TMPDIR)를 tmp_path 아래로. (home, 임시 루트, 이 세션 임시 폴더)."""
+    home, ctmp = tmp_path / 'home', tmp_path / 'ctmp'
+    for d in (home / '.claude' / 'projects' / '-p-repo' / 'memory', home / '.claude' / 'plans',
+              home / '.claude' / 'jobs' / 'abcd1234' / 'tmp', ctmp):
+        d.mkdir(parents=True)
+    monkeypatch.setenv('HOME', str(home))
+    monkeypatch.setenv('CLAUDE_CODE_TMPDIR', str(ctmp))
+    monkeypatch.delenv('CLAUDE_CONFIG_DIR', raising=False)
+    mine = ctmp / ('claude-%d' % os.getuid()) / '-p-repo' / SID
+    (mine / 'scratchpad').mkdir(parents=True)
+    return home, ctmp, mine
+
+
+@pytest.mark.skipif(os.name == 'nt', reason='POSIX HOME 과 임시 루트로 시험한다')
+def test_scope_exceptions(tmp_path, claude_home):
+    """--scope 세션은 범위 밖이어도 자기 임시 폴더, 메모리, 계획 파일에 쓴다. 그 밖과 read_only 는 예전처럼 막는다."""
+    home, ctmp, mine = claude_home
+    repo = tmp_path / 'repo'
+    (repo / 'src').mkdir(parents=True)
+    hub = str(tmp_path / 'hub')
+    sess = {'id': 'abcd1234', 'scope': [str(repo / 'src')]}
+    ro = {'id': 'abcd1234', 'read_only': True}
+
+    def ok(inp, s=sess, sid=SID):
+        return not check(dict(inp, session_id=sid), hub, nt=False, roster={}, lanes=NO_LANES, session=s)
+
+    uid = 'claude-%d' % os.getuid()
+    claude = home / '.claude'
+    # 정상
+    assert ok(W(str(mine / 'scratchpad' / 'a.txt'), str(repo))), '세션 전용 임시 폴더(scratchpad)'
+    assert ok(B('mkdir -p %s/scratchpad/d && echo x > %s/n.txt' % (mine, mine), str(repo)))
+    assert ok(B('echo x > ~/.claude/jobs/abcd1234/tmp/a.txt', str(repo))), 'claude --bg 작업 임시 폴더'
+    assert ok(W(str(claude / 'projects' / '-p-repo' / 'memory' / 'MEMORY.md'), str(repo))), '메모리'
+    assert ok(W(str(claude / 'projects' / '-other' / 'memory' / 'x' / 'y.md'), str(repo)))
+    assert ok(W(str(claude / 'plans' / 'p.md'), str(repo))), '계획 파일'
+    assert ok(W(str(repo / 'src' / 'a.py'), str(repo))), '범위 안은 그대로'
+    # 거부
+    assert not ok(W(str(repo / 'docs' / 'a.md'), str(repo))), '범위 밖 일반 경로'
+    assert not ok(W(str(ctmp / 'a.txt'), str(repo))), '임시 루트 바로 아래'
+    assert not ok(W('/tmp/lk-scope-test/a.txt', str(repo))), '/tmp 전체는 아니다'
+    assert not ok(W(str(ctmp / uid / '-p-repo' / OTHER_SID / 'scratchpad' / 'a.txt'), str(repo))), '다른 세션 임시 폴더'
+    assert not ok(W(str(mine / 'a.txt'), str(repo)), sid=OTHER_SID), '다른 세션이 이 세션 임시 폴더에'
+    assert not ok(B('echo x > ~/.claude/jobs/eeee0000/tmp/a.txt', str(repo))), '다른 작업의 임시 폴더'
+    assert not ok(W(str(claude / 'jobs' / 'abcd1234' / 'state.json'), str(repo))), '작업 폴더의 tmp 밖'
+    assert not ok(W(str(claude / 'settings.json'), str(repo))), '메모리 아닌 ~/.claude'
+    assert not ok(W(str(claude / 'projects' / '-p-repo' / 'x.jsonl'), str(repo)))
+    assert not ok(B('rm -rf ~/.claude', str(repo))), '예외를 품은 폴더 지우기'
+    assert not ok(W(str(mine / 'a.txt'), str(repo)), sid=''), 'session_id 가 없으면 임시 폴더를 모른다'
+    # read_only 는 예외 없이 막는다
+    assert not ok(W(str(mine / 'scratchpad' / 'a.txt'), str(repo)), s=ro)
+    assert not ok(W(str(claude / 'plans' / 'p.md'), str(repo)), s=ro)
+    assert not ok(B('echo x > ~/.claude/jobs/abcd1234/tmp/a.txt', str(repo)), s=ro)
+    # 실패: 예전 동작 그대로
+    assert ok(B('echo x > $TMPDIR/a.txt', str(repo))), '앞부분을 모르는 대상은 지나간다'
+    assert ok(W(str(repo / 'docs' / 'a.md'), str(repo)), s={}), '기록 없는 세션'
+
+
+@pytest.mark.skipif(os.name == 'nt', reason='POSIX HOME 과 임시 루트로 시험한다')
+def test_hook_scope_exceptions(tmp_path, claude_home):
+    """훅 실행: 입력의 session_id 로 이 세션 임시 폴더를 알아본다."""
+    home, ctmp, mine = claude_home
+    hub, repo = tmp_path / 'hub', tmp_path / 'repo'
+    (repo / 'src').mkdir(parents=True)
+    hub.mkdir()
+    write_record(hub, 'T-20261215-02', [{'name': 'task-T20261215-02-x', 'id': 'abcd1234',
+                                         'scope': [str(repo / 'src')]}])
+    inp = lambda f, sid=SID: dict(W(str(f), str(repo)), session_id=sid)  # noqa: E731
+    assert run_hook(hub, inp(mine / 'scratchpad' / 'a.txt')).returncode == 0
+    assert run_hook(hub, inp(home / '.claude' / 'plans' / 'p.md')).returncode == 0
+    r = run_hook(hub, inp(home / '.claude' / 'settings.json'))
+    assert r.returncode == 2 and '범위 밖' in r.stderr, r
+
+
+# 경로를 받는 git 쓰기(D-20261215-03): checkout --, rm, restore, apply 는 인자 경로를 범위와 견준다
+NT_GIT_CASES = [
+    ('범위 안 git checkout --', False, B('git checkout -- src/a.py', WEB)),
+    ('범위 밖 git checkout --', True, B('git checkout HEAD~1 -- docs/a.md', WEB)),
+    ('하나라도 범위 밖', True, B('git checkout -- src/a.py docs/a.md', WEB)),
+    ('범위 안 git rm', False, B('git rm -r --cached src/old', WEB)),
+    ('범위 밖 git rm', True, B('git rm docs/a.md', WEB)),
+    ('범위 안 git restore', False, B('git restore --source HEAD -- src/a.py', WEB)),
+    ('범위 밖 git restore', True, B('git restore -s HEAD docs/a.md', WEB)),
+    ('저장소 전체 git restore', True, B('git restore .', WEB)),
+    ('cd 뒤 git restore', False, B('cd src && git restore a.py', WEB)),
+    ('git -C 범위 안 rm', False, B('git -C src rm a.py', WEB)),
+    ('범위 안에서 git apply', False, B('cd src && git apply ../fix.patch', WEB)),
+    ('범위 밖에서 git apply', True, B('git apply src/fix.patch', WEB)),
+    ('git apply --check 는 읽기', False, B('git apply --check fix.patch', WEB)),
+    ('worktree 의 범위 안 git restore', False, B('git restore src/a.py', WT)),
+    ('worktree 의 범위 밖 git rm', True, B('git rm docs/a.md', WT)),
+    ('경로 없는 git commit, push', False, B('git commit -am x && git push -u origin feat', WEB)),
+    ('브랜치 git checkout', False, B('git checkout -b feat origin/main && git checkout main', WEB)),
+    ('-- 없는 git checkout 은 저장소 단위', False, B('git checkout docs/a.md', WEB)),
+    ('변수 경로는 저장소 단위', False, B('git restore $X/a.md', WEB)),
+    ('pathspec magic 은 저장소 단위', False, B('git rm :/docs/a.md', WEB)),
+    ('pathspec 파일은 저장소 단위', False, B('git restore --pathspec-from-file=list.txt', WEB)),
+    ('범위 밖 저장소 git rm', True, B('git -C /c/p/api rm $X', WEB)),
+    ('읽기 전용 범위 안 git restore', True, B('git restore src/a.py', WEB), READ_ONLY),
+]
+
+
+@pytest.mark.parametrize('name,want,inp,sess', [c if len(c) == 4 else c + (SCOPED,) for c in NT_GIT_CASES],
+                         ids=[c[0] for c in NT_GIT_CASES])
+def test_scope_git_paths_nt(name, want, inp, sess):
+    assert bool(check(inp, HUBN, nt=True, roster={}, lanes=NO_LANES, session=sess)) == want
+
+
+def test_git_paths_keep_lane_targets():
+    """레인 판정(bash_targets 세 칸)은 예전처럼 저장소 단위다. 경로 항목은 names=True 에만 붙는다."""
+    from lane_guard import bash_targets
+    assert bash_targets('git rm docs/a.md') == [('.', '', False)]
+    assert bash_targets('git -C sub checkout -- x') == [('sub', '', False)]
+    assert bash_targets('git rm docs/a.md', names=True) == [('.', '', False, 'git paths'),
+                                                            ('docs/a.md', '', False, 'git path')]
+    assert bash_targets('git -C sub restore x', names=True)[1] == ('sub/x', '', False, 'git path')
+    assert bash_targets('cd sub && git apply ../p.patch', names=True)[1] == ('.', 'sub', False, 'git path')
+
+
+@pytest.mark.skipif(os.name == 'nt', reason='POSIX 는 realpath 를 거친다')
+def test_scope_posix_git_paths(tmp_path):
+    """진짜 폴더: worktree 에서 저장소 기준 범위로 git 경로를 견준다."""
+    repo = tmp_path / 'repo'
+    wt = repo / '.claude' / 'worktrees' / 'w'
+    for d in (repo / 'src', repo / 'docs', wt / 'src', wt / 'docs'):
+        d.mkdir(parents=True)
+    (repo / '.git').mkdir()
+    (wt / '.git').write_text('gitdir: %s\n' % (repo / '.git' / 'worktrees' / 'w'))
+    sess = {'id': 'abcd1234', 'scope': [str(repo / 'src')]}
+    hub = str(tmp_path / 'hub')
+    ok = lambda cmd, cwd: not check(B(cmd, str(cwd)), hub, nt=False, roster={}, lanes=NO_LANES, session=sess)  # noqa: E731
+    assert ok('git checkout -- src/a.py && git commit -am x && git push', wt)
+    assert not ok('git checkout -- docs/a.md', wt)
+    assert ok('git restore a.py', wt / 'src')
+    assert not ok('git restore ../docs/a.md', wt / 'src')
+    assert ok('git apply ../x.patch', repo / 'src')
+    assert not ok('git apply x.patch', repo)

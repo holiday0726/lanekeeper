@@ -33,14 +33,19 @@ lanes.json 이 없을 때 깨진 agents.json 은 원문에 "lanes": 가 보일 �
 <허브>/.lanekeeper/tasks/*.json 의 sessions[] 에서 그 세션 항목을 찾는다. 항목의 id 는 claude --bg 가 찍은 sessionId 앞
 8자리다. 허브 쪽 기록만 본다(허브 폴더는 워커가 못 쓰고, 저장소 쪽 사본은 워커의 .git 안이다). Paseo 항목(engine 있음)과
 id 가 빈 항목은 맞추지 않는다. 같은 id 가 여럿이면 spawned_at 이 늦은 것이다.
-- read_only 가 true 면 위 판정이 찾은 쓰기 대상을 모두 막는다(/tmp 같은 임시 폴더도). /dev/ 와 앞부분을 모르는 대상($X/...)은
-  레인 판정처럼 지나간다.
+- read_only 가 true 면 위 판정이 찾은 쓰기 대상을 모두 막는다(/tmp 같은 임시 폴더, 아래 예외 경로도). /dev/ 와 앞부분을
+  모르는 대상($X/...)은 레인 판정처럼 지나간다.
 - scope 가 있으면 대상이 그 경로 중 하나이거나 그 아래여야 한다. 대상이 <저장소>/.claude/worktrees/<이름>/X 면 <저장소>/X
   로도 본다(저장소 기준 범위가 세션이 옮겨 간 worktree 에도 맞게). git 쓰기의 대상은 저장소 전체라 위로 .git 이 있는 폴더를
   찾아, 그 저장소가 범위를 품거나 범위 안이면 지나간다(범위가 하위 폴더여도 커밋과 push 를 하게). git clone, init 은 새
-  폴더에 쓰니 그 폴더를 범위와 견준다. git checkout -- <경로>, rm, restore, apply 처럼 경로를 받는 git 쓰기도 저장소
-  전체로 보니 범위로 막지 못한다. 저장소 기준 범위는 본 checkout 과 다른 worktree 의 같은 경로도 받는다.
-  임시 폴더, ~/.claude 아래(plan, 메모리)도 범위 밖이면 막는다. 필요하면 그 경로도 --scope 로 준다.
+  폴더에 쓰니 그 폴더를 범위와 견준다. 경로를 받는 git 쓰기는 그 경로를 범위와 견준다(D-20261215-03): git checkout -- 뒤,
+  git rm, git restore 의 경로 인자(-C, cd 기준)와 git apply 를 부른 폴더(하위 폴더에서 부르면 그 밖은 건너뛴다)다.
+  -- 없는 checkout, 변수나 명령 치환으로 시작하는 경로, pathspec magic(:/), --pathspec-from-file 은 경로를 몰라 예전처럼
+  저장소 단위로 본다. 저장소 기준 범위는 본 checkout 과 다른 worktree 의 같은 경로도 받는다.
+  범위 밖이어도 이 세션 작업 자리에는 쓴다(D-20261215-02): Claude 메모리(~/.claude/projects/*/memory), 계획 파일
+  (~/.claude/plans), claude --bg 작업 임시 폴더(~/.claude/jobs/<sessionId 앞 8자리>/tmp), Claude Code 세션 임시 폴더
+  (<CLAUDE_CODE_TMPDIR 또는 시스템 임시 폴더>/claude-<uid>/<프로젝트>/<sessionId>, scratchpad 가 든 곳). ~/.claude 는
+  CLAUDE_CONFIG_DIR 가 있으면 그 폴더다. /tmp 전체, 다른 세션 임시 폴더, 그 밖의 ~/.claude 는 범위 밖이면 막는다.
 - 기록이 없거나, 읽지 못하거나, 범위와 read_only 가 없는 세션은 예전과 같다. sessionId 가 기록의 id 로 시작하지 않는 세션
   (sessionId 가 바뀌었다면)도 기록을 못 찾아 예전과 같다.
 
@@ -57,6 +62,7 @@ import posixpath
 import re
 import shlex
 import sys
+import tempfile
 
 from hubpath import NT, inside, mark_guard, native, norm
 
@@ -304,8 +310,8 @@ def git_reads(sub, rest):
             }.get(sub, False)
 
 
-def git_target(args):
-    """git 다음 인자들의 쓰기 대상 폴더. 읽기 명령이면 None. -C 는 앞의 -C 에 이어 붙고 --work-tree 가 --git-dir 보다 앞선다."""
+def git_prefix(args):
+    """git 다음 인자들의 앞 옵션. (-C 폴더, --work-tree, --git-dir, 하위 명령 자리). -C 는 앞의 -C 에 이어 붙는다."""
     c, tree, gitdir, i = '', '', '', 0
     while i < len(args) and args[i].startswith('-'):
         k, _, v = args[i].partition('=')
@@ -319,6 +325,12 @@ def git_target(args):
         elif k == '--git-dir':
             gitdir = v
         i += 1
+    return c, tree, gitdir, i
+
+
+def git_target(args):
+    """git 다음 인자들의 쓰기 대상 폴더. 읽기 명령이면 None. --work-tree 가 --git-dir 보다 앞선다."""
+    c, tree, gitdir, i = git_prefix(args)
     if i >= len(args) or git_reads(args[i], args[i + 1:]):
         return None
     sub = args[i]
@@ -329,6 +341,30 @@ def git_target(args):
     elif sub == 'init' and pos:
         where = pos[-1]
     return join(c, where) if where else c or '.'
+
+
+def git_paths(args):
+    """경로를 받는 git 쓰기(checkout --, rm, restore, apply)가 쓰는 경로들(-C 를 붙임). 경로를 알 수 없으면 None.
+
+    checkout 은 -- 뒤만 경로다(-- 가 없으면 브랜치와 가를 수 없다). apply 의 인자는 읽는 패치 파일이고, 저장소 하위 폴더에서
+    부르면 그 폴더 밖 경로는 건너뛰니 부른 폴더가 대상이다. 변수나 명령 치환으로 시작하는 경로, pathspec magic(:/, :(top)),
+    --pathspec-from-file 은 어디인지 모르니 None 이고, 그때는 예전처럼 저장소 단위로 본다.
+    """
+    c, _, _, i = git_prefix(args)
+    if i >= len(args) or git_reads(args[i], args[i + 1:]):
+        return None
+    sub, rest = args[i], args[i + 1:]
+    if sub == 'apply':
+        return [c or '.']
+    if sub == 'checkout':
+        ps = rest[rest.index('--') + 1:] if '--' in rest else []
+    elif sub in ('rm', 'restore'):
+        ps = positional(rest, ('-s', '--source') if sub == 'restore' else ())
+    else:
+        return None
+    if not ps or any(a.startswith('--pathspec-from-file') for a in rest) or any(p[:1] in '$`:' for p in ps):
+        return None
+    return [join(c, p) for p in ps]
 
 
 def git_sub(args):
@@ -424,10 +460,12 @@ def split_ops(t):
 def bash_targets(cmd, names=False):
     """명령 문자열의 쓰기 대상 [(경로, 그때까지 cd 한 폴더 또는 '', 지우기인지)]. 따옴표가 깨져 못 읽으면 [].
 
-    names 면 끝에 명령 이름(리다이렉트는 '>')을 붙인 네 칸이다. 쓰기 범위 판정이 git 대상을 가른다.
+    names 면 끝에 명령 이름(리다이렉트는 '>')을 붙인 네 칸이다. 쓰기 범위 판정이 git 대상을 가른다. 경로를 받는 git 쓰기는
+    저장소 단위 항목('git paths')에 이어 경로마다 'git path' 항목이 붙는다. 'git path' 는 names 일 때만 나온다(레인 판정은
+    예전처럼 저장소 단위).
     """
     out = bash_named_targets(cmd)
-    return out if names else [t[:3] for t in out]
+    return out if names else [t[:3] for t in out if t[3] != 'git path']
 
 
 def bash_named_targets(cmd):
@@ -470,7 +508,9 @@ def bash_named_targets(cmd):
             else:
                 # git clone, init 은 저장소가 아니라 새 폴더에 쓴다. 쓰기 범위 판정이 저장소 전체로 보지 않게 이름을 가른다
                 kind = 'git ' + git_sub(rest) if name == 'git' and git_sub(rest) in ('clone', 'init') else name
-                out += [(p, base, d, kind) for p, d in command_targets(name, rest)]
+                paths = git_paths(rest) if kind == 'git' else None
+                out += [(p, base, d, 'git paths' if paths else kind) for p, d in command_targets(name, rest)]
+                out += [(p, base, False, 'git path') for p in paths or ()]
         if t == '(':
             stack.append(base)                        # 괄호(서브셸) 안 cd 는 괄호 밖으로 잇지 않는다
         elif t == ')' and stack:
@@ -548,8 +588,32 @@ def repo_top(path):
     return None
 
 
-def scope_check(ts, session, nt, cwd):
-    """쓰기 범위(lk spawn --scope, --read-only)로 막을 이유, 아니면 None. ts 는 targets(names=True) 값이다."""
+SID_CHARS = re.compile(r'[A-Za-z0-9-]{8,}')
+
+
+def scope_exempt_roots(sid, nt=NT):
+    """--scope 밖이어도 쓰는 자리(D-20261215-02). 정규화한 경로들이고 * 는 폴더 이름 한 칸이다.
+
+    Claude 메모리(<설정>/projects/*/memory), 계획 파일(<설정>/plans), 이 세션 임시 폴더 둘이다. <설정> 은 CLAUDE_CONFIG_DIR,
+    없으면 ~/.claude 다. 임시 폴더는 claude --bg 작업의 <설정>/jobs/<sessionId 앞 8자리>/tmp 와 Claude Code 가 세션마다 만드는
+    <임시 루트>/claude-<uid>/<프로젝트>/<sessionId>(scratchpad 가 든 곳)다. 임시 루트는 CLAUDE_CODE_TMPDIR, 없으면 시스템
+    임시 폴더다. /tmp 전체나 다른 세션 폴더는 들지 않는다. sid(훅 입력 session_id)를 모르면 임시 폴더는 뺀다.
+    """
+    cfg = os.environ.get('CLAUDE_CONFIG_DIR') or '~/.claude'
+    out = [cfg + '/projects/*/memory', cfg + '/plans']
+    sid = str(sid or '')
+    if SID_CHARS.fullmatch(sid):
+        out.append('%s/jobs/%s/tmp' % (cfg, sid[:8]))
+        if len(sid) > 8:
+            tmp = os.environ.get('CLAUDE_CODE_TMPDIR') or tempfile.gettempdir()
+            uid = os.getuid() if hasattr(os, 'getuid') else '*'
+            out.append('%s/claude-%s/*/%s' % (tmp, uid, sid))
+    return [norm(p, nt) for p in out]
+
+
+def scope_check(ts, session, nt, cwd, sid=''):
+    """쓰기 범위(lk spawn --scope, --read-only)로 막을 이유, 아니면 None. ts 는 targets(names=True) 값이고 sid 는 훅 입력의
+    session_id 다."""
     if not isinstance(session, dict):
         return None
     scope = session.get('scope')
@@ -558,9 +622,10 @@ def scope_check(ts, session, nt, cwd):
     if not ro and not scope:
         return None
     roots = [norm(p, nt) for p in scope]
+    exempt = None
     for f, base, _, name in ts:
-        if not f or f.startswith('/dev/'):
-            continue
+        if not f or f.startswith('/dev/') or name == 'git paths':
+            continue                                  # git paths 는 뒤따르는 git path 항목(경로마다)으로 본다
         full = join(base, f)
         known = fixed_part(full)
         if known is None:
@@ -569,6 +634,9 @@ def scope_check(ts, session, nt, cwd):
             return ('이 세션은 읽기 전용으로 띄웠다(lk spawn --read-only). 파일을 쓰지 않는다: %s. 고칠 것은 보고에 적어 '
                     '허브에 보낸다.' % f)
         path = norm(known, nt, cwd)
+        exempt = scope_exempt_roots(sid, nt) if exempt is None else exempt
+        if any(under_root((repo_top(path) or path) if name == 'git' else path, r) for r in exempt):
+            continue                                  # 메모리, 계획 파일, 이 세션 임시 폴더
         if known != full and any(holds(path, r) for r in roots):
             continue                                  # 풀지 못한 부분 아래에 범위가 있을 수 있다
         if name == 'git':                             # 저장소 전체가 대상이다. 범위를 품은 저장소면 된다
@@ -605,9 +673,9 @@ def check(inp, hub, project='', nt=NT, roster=None, message_hub_only=False, lane
                 ', '.join(sorted(names)) or 'agents.json 에서 lane 이 HUB 인 세션')
         return None
     ts = targets(inp, names=True)
-    for f, base, dele, _ in ts:
-        if not f or f.startswith('/dev/'):
-            continue
+    for f, base, dele, kind in ts:
+        if not f or f.startswith('/dev/') or kind == 'git path':
+            continue                                  # git 경로 항목은 쓰기 범위만 본다. 레인은 저장소 단위 항목으로 본다
         known = fixed_part(join(base, f))
         if known is None:
             continue                                  # $X/..., cd $X 뒤 상대 경로: 어디인지 모르니 판정하지 않는다
@@ -628,7 +696,7 @@ def check(inp, hub, project='', nt=NT, roster=None, message_hub_only=False, lane
         return None                                   # 쓰기가 없으면 기록을 찾지 않는다
     if session is None:
         session = find_session(hub, inp.get('session_id'))
-    return scope_check(ts, session, nt, cwd)
+    return scope_check(ts, session, nt, cwd, inp.get('session_id'))
 
 
 def main():

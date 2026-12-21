@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- `--scope` sessions may write outside the scope to Claude memory (`~/.claude/projects/*/memory/`), plan files (`~/.claude/plans/`) and their own temp folders: the `claude --bg` job folder `~/.claude/jobs/<id>/tmp/` and the per-session folder `<CLAUDE_CODE_TMPDIR or system temp>/claude-<uid>/<project>/<sessionId>/`. The rest of `/tmp`, other sessions' temp folders and the rest of `~/.claude` stay blocked, and `--read-only` still blocks all of them.
+- `--scope` now holds git writes that take paths. The guard compares the paths after `--` in `git checkout`, the path arguments of `git rm` and `git restore`, and the folder `git apply` runs in. Git writes without paths (`commit`, `push`, branch `checkout`) are still checked per repository. Unknown paths, such as a variable, `:/` pathspec magic or `--pathspec-from-file`, also fall back to the per-repository check.
+
 ## 0.12.0 (2026-12-21)
 
 `--task` alone no longer picks a worker group, and the lane write guard runs again on PCs where it had silently stopped.

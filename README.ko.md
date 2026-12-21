@@ -388,9 +388,9 @@ lanekeeper 가 거는 훅은 3개까지입니다. 지금은 SessionStart 하나,
 
 `lk spawn --scope <경로>`(여러 번)와 `--read-only` 는 T 번호 기록의 그 세션 항목에 남습니다. 레인 쓰기 보호 훅은 훅 입력의 `session_id` 로 그 항목을 찾습니다. 항목의 `id` 는 `claude --bg` 가 찍는 짧은 id 로, `sessionId` 앞 8자리입니다. 워커가 쓸 수 없는 허브 쪽 기록(`<허브>/.lanekeeper/tasks/*.json`)만 읽습니다.
 
-- `--scope`: 레인 규칙을 지난 쓰기 대상이 그 경로 중 하나이거나 그 아래여야 합니다. 상대 경로는 `--cwd` 기준입니다. `<저장소>/.claude/worktrees/<이름>/` 안의 대상은 `<저장소>` 아래 같은 경로로도 보니, 저장소 기준으로 준 범위가 세션이 worktree 로 옮겨 가도 맞습니다. git 쓰기는 저장소 전체가 대상이라, 그 명령이 도는 저장소(위로 `.git` 이 있는 폴더)가 범위를 품거나 범위 안이면 지나갑니다. 범위가 하위 폴더여도 커밋과 push 를 할 수 있습니다. `git clone`, `git init` 은 새 폴더에 쓰니 그 폴더를 범위와 견줍니다. 경로를 받는 git 쓰기(`git checkout -- <경로>`, `git rm`, `git restore`, `git apply`)도 저장소 전체로 보니 범위로 막지 못합니다. 저장소 기준 범위는 본 checkout 과 다른 worktree 의 같은 경로도 받습니다. worktree 하나로 묶으려면 그 worktree 경로를 줍니다.
-- `--read-only`: 쓰기 대상을 모두 막습니다(`/tmp` 도).
-- 임시 폴더와 `~/.claude`(plan 파일, 메모리)도 범위 밖이면 막습니다. 세션에 필요하면 그 경로도 `--scope` 로 줍니다.
+- `--scope`: 레인 규칙을 지난 쓰기 대상이 그 경로 중 하나이거나 그 아래여야 합니다. 상대 경로는 `--cwd` 기준입니다. `<저장소>/.claude/worktrees/<이름>/` 안의 대상은 `<저장소>` 아래 같은 경로로도 보니, 저장소 기준으로 준 범위가 세션이 worktree 로 옮겨 가도 맞습니다. git 쓰기는 저장소 전체가 대상이라, 그 명령이 도는 저장소(위로 `.git` 이 있는 폴더)가 범위를 품거나 범위 안이면 지나갑니다. 범위가 하위 폴더여도 커밋과 push 를 할 수 있습니다. `git clone`, `git init` 은 새 폴더에 쓰니 그 폴더를 범위와 견줍니다. 경로를 받는 git 쓰기는 그 경로를 범위와 견줍니다. `git checkout -- <경로>` 의 `--` 뒤 경로, `git rm`, `git restore` 의 경로 인자(`-C`, `cd` 기준), `git apply` 를 부른 폴더입니다(git 은 하위 폴더에서 부른 `apply` 의 그 밖 경로를 건너뜁니다). `--` 없는 `git checkout`, 변수로 시작하는 경로, `:/` 같은 pathspec magic, `--pathspec-from-file` 은 경로를 알 수 없어 예전처럼 저장소 단위로 봅니다. 저장소 기준 범위는 본 checkout 과 다른 worktree 의 같은 경로도 받습니다. worktree 하나로 묶으려면 그 worktree 경로를 줍니다.
+- `--scope` 세션은 범위 밖이어도 자기 작업 자리에 씁니다. Claude 메모리(`~/.claude/projects/*/memory/`), 계획 파일(`~/.claude/plans/`), `claude --bg` 작업 임시 폴더(`~/.claude/jobs/<sessionId 앞 8자리>/tmp/`), Claude Code 가 세션마다 만드는 임시 폴더(`<CLAUDE_CODE_TMPDIR 또는 시스템 임시 폴더>/claude-<uid>/<프로젝트>/<sessionId>/`, scratchpad 가 있는 곳)입니다. `~/.claude` 는 `CLAUDE_CONFIG_DIR` 가 있으면 그 폴더입니다. `/tmp` 전체, 다른 세션의 임시 폴더, 그 밖의 `~/.claude` 는 범위 밖이면 막습니다. 다른 임시 폴더가 필요하면 그 경로도 `--scope` 로 줍니다.
+- `--read-only`: 쓰기 대상을 모두 막습니다(`/tmp` 와 위 작업 자리도).
 - `/dev/` 와 변수로 시작하는 대상은 레인 판정처럼 지나갑니다. 항목이 없거나, 항목에 이 둘이 없거나, `sessionId` 가 기록의 id 로 시작하지 않는 세션(바뀌는 일이 있다면)은 예전과 같습니다.
 - Codex CLI는 기본적으로 `workspace-write`로 실행합니다. `--read-only`를 주면 Codex가 쓰기를 제한합니다. `--scope`는 지원하지 않습니다. 작업 폴더를 분리하려면 별도 worktree를 만들어 `--cwd`로 지정하세요.
 - Paseo로 연 세션에는 Claude 훅이 적용되지 않습니다. 범위를 주면 경고와 기록만 남습니다.
