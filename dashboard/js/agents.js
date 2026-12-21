@@ -179,6 +179,7 @@ function renderList() {
   const canvas = agents.length && agentView === 'canvas' ? canvasBlock() : null
   put(top,
     error ? h('div', { class: 'banner' }, `서버에 연결하지 못했습니다(${error}). 폴더에서 ./run.sh 로 다시 띄우세요.`) : null,
+    !error && guardWarn ? h('div', { class: 'banner' }, guardWarn) : null,
     !error && !agents.length ? h('div', { class: 'empty' }, '떠 있는 세션이 없습니다.') : null)
   officeSlot(heroSlot)
   put(rest,

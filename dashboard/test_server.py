@@ -837,3 +837,49 @@ def test_http_offset_and_token(tmp_path):
     finally:
         p.terminate()
         p.wait()
+
+
+def fake_claude(tmp, rows):
+    """PATH 앞에 둘 가짜 claude. claude agents --json --all 에 rows 를 낸다."""
+    bin_dir = os.path.join(tmp, 'bin')
+    os.makedirs(bin_dir, exist_ok=True)
+    with open(os.path.join(bin_dir, 'rows.json'), 'w', encoding='utf-8') as f:
+        json.dump(rows, f)
+    path = os.path.join(bin_dir, 'claude')
+    with open(path, 'w', encoding='utf-8') as f:
+        f.write('#!%s\nimport sys\nsys.stdout.write(open(%r, encoding="utf-8").read())\n'
+                % (sys.executable, os.path.join(bin_dir, 'rows.json')))
+    os.chmod(path, 0o755)
+    return bin_dir
+
+
+def test_http_guard_warning(tmp_path):
+    """/api/agents 의 guard: 일하는 Claude 작업 세션이 있는데 lane_guard 기록이 없거나 오래되면 경고 문장, 아니면 null."""
+    if os.name == 'nt':
+        return   # 가짜 claude 를 셸 스크립트로 만든다
+    busy = {'name': 'task-T20261221-03-lane-guard-ro', 'status': 'busy', 'state': 'working', 'kind': 'background',
+            'cwd': str(tmp_path), 'sessionId': '288358c1-0000'}
+    hub = tmp_path / 'hub'
+    (hub / '.lanekeeper').mkdir(parents=True)
+    mark = hub / '.lanekeeper' / 'lane_guard.json'
+    env = dict(PATH=fake_claude(str(tmp_path), [busy]) + os.pathsep + os.environ.get('PATH', ''),
+               HOME=str(tmp_path))   # 이 PC 의 ~/.codex, ~/.claude 를 읽지 않는다
+    port, p = serve(str(hub), **env)
+    try:
+        st, _, body = get(port, '/api/agents')
+        d = json.loads(body)
+        assert st == 200 and [a['name'] for a in d['agents']] == [busy['name']], body
+        assert d['guard'] and 'lane_guard' in d['guard'] and '없다' in d['guard'], d['guard']
+        old = datetime.fromtimestamp(time.time() - 3600).astimezone().isoformat(timespec='seconds')
+        mark.write_text(json.dumps({'at': old}), encoding='utf-8')
+        d = json.loads(get(port, '/api/agents')[2])
+        assert d['guard'] and '60분' in d['guard'], d['guard']
+        mark.write_text(json.dumps({'at': datetime.now().astimezone().isoformat(timespec='seconds')}), encoding='utf-8')
+        assert json.loads(get(port, '/api/agents')[2])['guard'] is None
+    finally:
+        p.terminate()
+        p.wait()
+    js = {n: open(os.path.join(server.ROOT, 'js', n), encoding='utf-8').read() for n in ('core.js', 'main.js', 'agents.js')}
+    assert "let guardWarn = ''" in js['core.js']
+    assert "guardWarn = d.guard || ''" in js['main.js'], 'pollAgents 가 응답의 guard 를 버리지 않는다'
+    assert "guardWarn ? h('div', { class: 'banner' }, guardWarn)" in js['agents.js'], '목록 화면 위에 경고 띠를 띄운다'

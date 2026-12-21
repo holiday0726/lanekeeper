@@ -386,6 +386,8 @@ A broken `agents.json` with no `lanes` in it keeps only the hub folder protected
 
 lanekeeper keeps to three hooks at most. It has two now, one SessionStart and one PreToolUse. New checks go into these before another hook is added.
 
+Each time the lane write guard finishes a check, blocked or not, it writes the time, the first 8 characters of the session id and the tool name to `.lanekeeper/lane_guard.json` in the hub folder. When Claude Code skips the hook altogether, nothing is blocked and the command runs, so `lk doctor` and the dashboard read this file instead. They warn when a Claude task session is in a turn (`status` is `busy` in `claude agents --json`) and the record is missing or older than 30 minutes. Set `LANEKEEPER_GUARD_STALE_MINUTES` to change the limit. A session running one long command, or using only tools the hook does not watch (Read, Grep, MCP tools), calls no hook meanwhile, so the warning asks you to check the session transcript for PreToolUse hook errors and the plugin settings.
+
 ### Write scope
 
 `lk spawn --scope <path>` (repeatable) and `--read-only` save the limit in that session's entry of the T record. The lane write guard finds the entry by the hook input's `session_id`: the entry's `id` is the short id `claude --bg` prints, the first 8 characters of the `sessionId`. It reads only the hub's copy (`<hub>/.lanekeeper/tasks/*.json`), which workers cannot write.
@@ -412,7 +414,7 @@ The plugin adds `bin/lk` to the Bash tool’s `PATH`. To find the hub, `lk` chec
 
 `lk verify` prints a summary, excerpts from failed checks and the path to the raw logs. Open the logs to inspect the same run. To see full output after each command finishes, run `lk verify T-20261215-03 --verbose`.
 
-Use `lk doctor` to check prerequisites and authentication. For direct Codex sessions, `lk wait NAME --timeout 300` waits up to 300 seconds and leaves the job running on timeout. If the process has exited but the status is still `running`, run `lk recover NAME` to mark it as `error` and inspect any remaining changes. Use `lk usage` for token counts and verification results from closed sessions.
+Use `lk doctor` to check prerequisites and authentication. It also warns on stderr when the lane write guard stops leaving its record ([Hooks](#hooks)). For direct Codex sessions, `lk wait NAME --timeout 300` waits up to 300 seconds and leaves the job running on timeout. If the process has exited but the status is still `running`, run `lk recover NAME` to mark it as `error` and inspect any remaining changes. Use `lk usage` for token counts and verification results from closed sessions.
 
 `LANEKEEPER_MAX_TASKS` defaults to 8. Direct Codex launches count only direct sessions in the same hub. To use Paseo explicitly, select `--engine paseo-codex` or `--engine antigravity`. [Claude and Paseo command reference](docs/session-commands.en.md)
 

@@ -382,6 +382,8 @@ $env:HUB_DIR = "C:\Users\<나>\hub"; $env:PORT = "4990"; py -3 C:\Users\<나>\la
 
 lanekeeper 가 거는 훅은 3개까지입니다. 지금은 SessionStart 하나, PreToolUse 하나로 둘이고, 새 검사는 훅을 더하기 전에 이 둘에 넣습니다.
 
+레인 쓰기 보호 훅은 판정을 마칠 때마다(막든 지나가든) 허브 폴더의 `.lanekeeper/lane_guard.json` 에 시각, 세션 id 앞 8자리, 도구 이름을 남깁니다. Claude Code 가 훅을 아예 건너뛰면 아무것도 막히지 않고 명령이 그대로 돌기 때문에, `lk doctor` 와 대시보드는 이 파일을 봅니다. 차례 중인 Claude 작업 세션(`claude agents --json` 에서 `status` 가 `busy`)이 있는데 기록이 없거나 30분보다 오래됐으면 경고합니다. 기준은 `LANEKEEPER_GUARD_STALE_MINUTES` 로 바꿉니다. 긴 명령 하나만 돌거나 훅이 보지 않는 도구(Read, Grep, MCP 도구)만 쓰는 세션은 그동안 훅을 부르지 않으니, 경고는 세션 기록의 PreToolUse 훅 오류와 플러그인 설정을 확인하라고 안내합니다.
+
 ### 쓰기 범위
 
 `lk spawn --scope <경로>`(여러 번)와 `--read-only` 는 T 번호 기록의 그 세션 항목에 남습니다. 레인 쓰기 보호 훅은 훅 입력의 `session_id` 로 그 항목을 찾습니다. 항목의 `id` 는 `claude --bg` 가 찍는 짧은 id 로, `sessionId` 앞 8자리입니다. 워커가 쓸 수 없는 허브 쪽 기록(`<허브>/.lanekeeper/tasks/*.json`)만 읽습니다.
@@ -408,7 +410,7 @@ lanekeeper 가 거는 훅은 3개까지입니다. 지금은 SessionStart 하나,
 
 `lk verify`는 결과 요약과 실패한 명령의 출력 일부, 원본 로그 경로를 표시합니다. 검증을 다시 돌리지 않고 전체 출력을 보려면 원본 로그를 여세요. `lk verify T-20261215-03 --verbose`로 실행하면 각 명령이 끝날 때마다 전체 출력이 나옵니다.
 
-`lk doctor`로 설치와 인증 상태를 점검합니다. 직접 실행한 Codex에서 `lk wait NAME --timeout 300`은 응답을 최대 300초 기다립니다. 시간이 지나도 작업은 계속됩니다. 프로세스가 사라졌는데 `running`으로 남으면 `lk recover NAME`으로 상태를 `error`로 바꾼 뒤 남은 변경을 확인하세요. `lk usage`는 닫은 세션의 토큰 사용량과 검증 여부를 보여 줍니다.
+`lk doctor`로 설치와 인증 상태를 점검합니다. 레인 쓰기 보호 훅의 기록이 끊겼으면 stderr 로 경고합니다([훅](#훅)). 직접 실행한 Codex에서 `lk wait NAME --timeout 300`은 응답을 최대 300초 기다립니다. 시간이 지나도 작업은 계속됩니다. 프로세스가 사라졌는데 `running`으로 남으면 `lk recover NAME`으로 상태를 `error`로 바꾼 뒤 남은 변경을 확인하세요. `lk usage`는 닫은 세션의 토큰 사용량과 검증 여부를 보여 줍니다.
 
 동시 작업 상한은 `LANEKEEPER_MAX_TASKS`로 정합니다. 기본값은 8입니다. Codex 직접 실행 시 같은 허브의 직접 실행 세션만 셉니다. Paseo가 필요한 경우에만 `--engine paseo-codex` 또는 `--engine antigravity`를 지정합니다. [Claude와 Paseo 명령 상세](docs/session-commands.ko.md)
 

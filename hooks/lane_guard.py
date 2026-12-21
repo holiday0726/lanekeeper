@@ -43,6 +43,12 @@ id 가 빈 항목은 맞추지 않는다. 같은 id 가 여럿이면 spawned_at 
   임시 폴더, ~/.claude 아래(plan, 메모리)도 범위 밖이면 막는다. 필요하면 그 경로도 --scope 로 준다.
 - 기록이 없거나, 읽지 못하거나, 범위와 read_only 가 없는 세션은 예전과 같다. sessionId 가 기록의 id 로 시작하지 않는 세션
   (sessionId 가 바뀌었다면)도 기록을 못 찾아 예전과 같다.
+
+실행 기록: 판정을 마칠 때마다(막든 지나가든) <허브>/.lanekeeper/lane_guard.json 에 시각, 세션 id 앞 8자리, 도구 이름을
+남긴다(hubpath.mark_guard). 훅이 아예 돌지 않으면 차단도 오류도 없으니 lk doctor 와 대시보드가 이 기록의 나이로 알아챈다.
+쓰지 못해도 판정은 그대로다.
+옵션 lane_message_hub_only 는 CLAUDE_PLUGIN_OPTION_LANE_MESSAGE_HUB_ONLY 로 읽는다. hooks.json 이 설정하지 않은 선택 옵션을
+${user_config.X} 로 치환하면 Claude Code 가 default 를 쓰지 않고 훅을 건너뛰어(2.1.353 실측) 인자로 받지 않는다.
 """
 import fnmatch
 import json
@@ -52,7 +58,7 @@ import re
 import shlex
 import sys
 
-from hubpath import NT, inside, native, norm
+from hubpath import NT, inside, mark_guard, native, norm
 
 HUB = 'HUB'
 LANES = 'lanes.json'
@@ -632,11 +638,16 @@ def main():
         inp = json.load(sys.stdin)
     except ValueError:
         return 0
-    # 첫 인자(${user_config.lane_message_hub_only})나 환경 변수 중 하나가 켜짐이면 메시지를 막는다
+    # 환경 변수(설정하지 않으면 오지 않는다)나 예전 hooks.json 이 넘기던 첫 인자 중 하나가 켜짐이면 메시지를 막는다
     vals = sys.argv[1:2] + [os.environ.get('CLAUDE_PLUGIN_OPTION_LANE_MESSAGE_HUB_ONLY', '')]
     flag = any(v.strip().lower() in ('true', '1', 'yes', 'on') for v in vals)
-    why = check(inp, os.environ.get('CLAUDE_PLUGIN_OPTION_HUB_DIR', ''), os.environ.get('CLAUDE_PROJECT_DIR', ''),
-                message_hub_only=flag)
+    hub = os.environ.get('CLAUDE_PLUGIN_OPTION_HUB_DIR', '')
+    why = check(inp, hub, os.environ.get('CLAUDE_PROJECT_DIR', ''), message_hub_only=flag)
+    if hub.strip():
+        try:
+            mark_guard(hub, inp.get('session_id'), inp.get('tool_name'))
+        except Exception:
+            pass                                      # 기록은 훅이 도는지 볼 때만 쓴다. 무슨 일이 있어도 판정을 바꾸지 않는다
     if why:
         print(why, file=sys.stderr)
         return 2
